@@ -89,9 +89,13 @@ router.get('/reports/conversion', freightController.getConversionReport); // enq
 router.get('/shipments/locate', freightController.locateShipments); // ✅ NEW — where is this shipment?
 router.get('/backlog', freightController.getBacklog);
 router.post('/backlog/import', freightController.importBacklog);
+router.get('/my-work', freightController.getMyWork); // ✅ NEW — shipments waiting on my team, with what is missing
 
 // ─── GET SINGLE SHIPMENT ───
 router.get('/shipments/:id', freightController.getShipmentById);
+
+// ─── CHANGE HISTORY (NEW) — who changed what on this shipment ───
+router.get('/shipments/:id/changes', freightController.getShipmentChanges);
 
 // ─── SOFT DELETE (MOVE TO BIN) ───
 router.delete('/shipments/:id/delete', freightController.softDeleteShipment);

@@ -98,6 +98,16 @@ model Shipment {
   // untouched Customs/Accounts badge.
   freightCompletedById   String?
   freightCompletedByName String?
+
+  // ✅ LAST EDITED BY (NEW) — who last changed any detail on this shipment,
+  // and when. updatedAt can't be used for this: it also moves when the
+  // system itself writes (auto-archive, reminders), so it can't tell staff
+  // "nobody on the team has touched this since Tuesday". Same id+name
+  // pair pattern as the handled-by badges above. Null until the first edit
+  // made after this was added.
+  lastEditedById   String?
+  lastEditedByName String?
+  lastEditedAt     DateTime?
   
   freightForwarding FreightForwarding?
   cha               CHA?
@@ -120,6 +130,7 @@ model Shipment {
   @@index([shipmentType]) // module dashboards (Freight/CHA/Transport/etc)
   @@index([isDeleted, createdAt]) // Today's/This Month's Shipments cards
   @@index([createdByName]) // search-by-employee-name, Team Performance matching
+  @@index([lastEditedAt]) // ✅ NEW — "not touched for N days" list and My Work ordering
 }
 
 // ==========================================
@@ -281,6 +292,36 @@ model StatusHistory {
   @@index([shipmentId])
   @@index([status, createdAt])
   @@index([changedBy, createdAt])
+  @@index([createdAt])
+}
+
+// ==========================================
+// SHIPMENT CHANGE LOG (NEW)
+// One row per field that was changed: who changed it, from what to what,
+// and when. This is the "who updated what" record that staff look at on a
+// shipment, separate from StatusHistory (which only tracks stage moves).
+// `source` tells a person's edit (USER) from a value filled in from a mail
+// (MAIL_FILL) or by the system itself (SYSTEM), so everyone can see which
+// is which. Deliberately NOT a relation to Shipment (same reasoning as
+// ReminderLog): the history must never block deleting or archiving a
+// shipment, and refNo is copied in so a row still makes sense on its own.
+// ==========================================
+model ShipmentChange {
+  id            String   @id @default(uuid())
+  shipmentId    String
+  refNo         String?
+  module        String   // FREIGHT, CHA, ACCOUNTS, SHIPMENT
+  field         String   // the field name, e.g. etd, boeNo, invoiceNumber
+  oldValue      String?
+  newValue      String?
+  source        String   @default("USER") // USER, MAIL_FILL, SYSTEM
+  note          String?  // e.g. the mail evidence for a MAIL_FILL change
+  changedById   String?
+  changedByName String?
+  createdAt     DateTime @default(now())
+
+  @@index([shipmentId, createdAt]) // the history panel on one shipment
+  @@index([changedById, createdAt]) // what one person changed today (My Work, daily summary)
   @@index([createdAt])
 }
 

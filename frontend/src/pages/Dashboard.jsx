@@ -57,11 +57,11 @@ const VIEW_OPTIONS = [
   { key: 'all', label: 'All columns' },
 ]
 const VIEW_COLS = {
-  sales: ['ref', 'mode', 'ie', 'consignee', 'by', 'status', 'stage', 'date'],
-  operations: ['ref', 'mode', 'ie', 'consignee', 'by', 'hawb', 'etd', 'eta', 'status', 'stage', 'date'],
-  customs: ['ref', 'mode', 'ie', 'consignee', 'hawb', 'sbboe', 'eta', 'status', 'stage', 'date'],
-  accounts: ['ref', 'ie', 'consignee', 'by', 'status', 'stage', 'date'],
-  all: ['ref', 'mode', 'ie', 'consignee', 'by', 'hawb', 'sbboe', 'etd', 'eta', 'status', 'stage', 'date'],
+  sales: ['ref', 'mode', 'ie', 'consignee', 'by', 'status', 'stage', 'date', 'edited'],
+  operations: ['ref', 'mode', 'ie', 'consignee', 'by', 'hawb', 'etd', 'eta', 'status', 'stage', 'date', 'edited'],
+  customs: ['ref', 'mode', 'ie', 'consignee', 'hawb', 'sbboe', 'eta', 'status', 'stage', 'date', 'edited'],
+  accounts: ['ref', 'ie', 'consignee', 'by', 'status', 'stage', 'date', 'edited'],
+  all: ['ref', 'mode', 'ie', 'consignee', 'by', 'hawb', 'sbboe', 'etd', 'eta', 'status', 'stage', 'date', 'edited'],
 }
 const TABLE_TH = 'text-left px-2.5 py-3 text-[10px] font-bold tracking-wider text-[var(--text-muted)] uppercase whitespace-nowrap'
 
@@ -140,6 +140,16 @@ function agoLabel(d) {
   const n = Math.floor((Date.now() - new Date(d).getTime()) / 86400000)
   return n <= 0 ? 'today' : `${n}d ago`
 }
+// "Today, 11:20", "Yesterday" or "5d ago" for the Last Updated column
+function editedLabel(d) {
+  const x = new Date(d)
+  if (isNaN(x.getTime())) return ''
+  const n = Math.floor((Date.now() - x.getTime()) / 86400000)
+  if (sameDay(x, new Date())) return `Today, ${x.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`
+  return n <= 1 ? 'Yesterday' : `${n}d ago`
+}
+// days since someone last touched a shipment (null when nothing is recorded)
+const daysIdle = (d) => (d ? Math.floor((Date.now() - new Date(d).getTime()) / 86400000) : null)
 
 // Ring showing the days left before an idle enquiry is cancelled automatically.
 function CountdownRing({ left }) {
@@ -987,6 +997,19 @@ export default function Dashboard({ defaultType = '', mineOnly = false, targetUs
   const dueSoon = (staleData || []).filter(r => !r.enquiryStale)
   const cancelsTomorrow = dueSoon.filter(r => r.enquiryDaysLeft <= 1).length
 
+  // "Needs your update": shipments waiting on my team, with the fields still empty.
+  // Only the personal home page shows it. 'mine' = shipments I created or co-handle, 'team' = everything waiting on my team.
+  const [workScope, setWorkScope] = useState('mine')
+  const [workOpen, setWorkOpen] = useState(false)
+  const { data: myWork } = useQuery({
+    queryKey: ['my-work', workScope],
+    queryFn: async () => (await api.get('/freight/my-work', { params: { scope: workScope } })).data?.data || null,
+    enabled: mineOnly && !targetUserId && !referenceGroup && !showArchived && !showBin,
+    staleTime: 60000, refetchOnWindowFocus: false, refetchInterval: 120000, retry: 1,
+  })
+  const WORK_TEAM_LABEL = { freight: 'Freight', customs: 'Customs', invoice: 'Accounts' }
+  const WORK_ROWS_SHOWN = 8
+
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['shipments', debouncedSearch, statusFilter, shipmentTypeFilter, showArchived, showBin, todayOnly, thisMonthOnly, customDate, inProgressOnly, deliveredOnly, invoicedOnly, todayInvoicedOnly, pendingCustomsOnly, customs2Only, enquiryOnly, pendingInvoiceOnly, simpleTypesOnly, cancelledOnly, createdFrom, createdTo, employeeId, page, perPage, scopeKey],
     queryFn: async () => {
@@ -1771,6 +1794,64 @@ export default function Dashboard({ defaultType = '', mineOnly = false, targetUs
             </div>
           )}
 
+          {mineOnly && !showArchived && !targetUserId && !referenceGroup && myWork && myWork.team && (
+            <section className="glass rounded-3xl border border-[var(--border-color)] p-5 sm:p-6">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold text-[var(--text-primary)] flex items-center gap-2">
+                    Needs your update
+                    {myWork.total > 0 && <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">{myWork.total.toLocaleString()}</span>}
+                  </h2>
+                  <p className="text-xs text-[var(--text-secondary)] mt-0.5">{WORK_TEAM_LABEL[myWork.team]} fields still empty, the ones nobody has touched for longest first</p>
+                </div>
+                <div className="flex glass rounded-xl p-1 border border-[var(--border-color)]">
+                  <button type="button" onClick={() => { setWorkScope('mine'); setWorkOpen(false) }} className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${workScope === 'mine' ? 'bg-indigo-600 text-white shadow' : 'text-[var(--text-secondary)]'}`}>My shipments</button>
+                  <button type="button" onClick={() => { setWorkScope('team'); setWorkOpen(false) }} className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${workScope === 'team' ? 'bg-indigo-600 text-white shadow' : 'text-[var(--text-secondary)]'}`}>{WORK_TEAM_LABEL[myWork.team]} team</button>
+                </div>
+              </div>
+
+              {myWork.rows.length === 0 ? (
+                <div className="flex items-center gap-3 py-6 text-sm text-[var(--text-secondary)]">
+                  <CheckCircle2 size={20} className="text-emerald-500" /> {workScope === 'mine' ? 'Nothing is waiting on you right now.' : `Nothing is waiting on the ${WORK_TEAM_LABEL[myWork.team]} team right now.`}
+                </div>
+              ) : (
+                <div className="mt-3">
+                  {(workOpen ? myWork.rows : myWork.rows.slice(0, WORK_ROWS_SHOWN)).map((r) => {
+                    const idle = daysIdle(r.lastEditedAt || r.createdAt)
+                    return (
+                      <Link key={r.id} to={`/shipment/${r.id}`} className="flex flex-wrap items-center gap-x-4 gap-y-1.5 py-3 border-t border-[var(--border-color)] first:border-t-0 hover:bg-[var(--bg-secondary)]/50 rounded-lg px-1">
+                        <div className="min-w-0 w-full sm:w-56">
+                          <p className="text-sm font-bold text-indigo-600 dark:text-indigo-400 truncate">{r.refNo}</p>
+                          <p className="text-xs text-[var(--text-secondary)] truncate" title={r.consignee}>{r.consignee ? titleCase(r.consignee) : '—'}</p>
+                        </div>
+                        <div className="flex flex-wrap gap-1 flex-1 min-w-[200px]">
+                          {r.missing.slice(0, 3).map((m) => <span key={m} className="px-2 py-0.5 rounded-md border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/30 text-[10px] font-semibold text-amber-700 dark:text-amber-300 whitespace-nowrap">{m}</span>)}
+                          {r.missing.length > 3 && <span className="px-1.5 py-0.5 text-[10px] font-semibold text-[var(--text-muted)]" title={r.missing.slice(3).join(', ')}>+{r.missing.length - 3} more</span>}
+                        </div>
+                        <div className="text-right shrink-0 ml-auto">
+                          {r.lastEditedAt ? (
+                            <>
+                              <p className="text-xs font-medium text-[var(--text-secondary)]">{String(r.lastEditedByName || 'Someone').split(' ')[0]}</p>
+                              <p className={`text-[10px] ${idle >= 3 ? 'text-amber-600 dark:text-amber-400 font-semibold' : 'text-[var(--text-muted)]'}`}>{editedLabel(r.lastEditedAt)}</p>
+                            </>
+                          ) : (
+                            <p className={`text-[11px] ${idle >= 3 ? 'text-amber-600 dark:text-amber-400 font-semibold' : 'text-[var(--text-muted)]'}`}>Not updated yet</p>
+                          )}
+                        </div>
+                      </Link>
+                    )
+                  })}
+                  {myWork.rows.length > WORK_ROWS_SHOWN && (
+                    <button type="button" onClick={() => setWorkOpen(o => !o)} className="mt-2 px-3.5 py-2 rounded-xl text-xs font-bold text-indigo-600 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-500/15 hover:bg-indigo-100">
+                      {workOpen ? 'Show fewer' : `Show all ${myWork.rows.length.toLocaleString()}`}
+                    </button>
+                  )}
+                  {myWork.total > myWork.rows.length && <p className="mt-2 text-[11px] text-[var(--text-muted)]">Showing the {myWork.rows.length} that have waited longest, out of {myWork.total.toLocaleString()}. Fill these and the next ones appear.</p>}
+                </div>
+              )}
+            </section>
+          )}
+
           {!showArchived && !targetUserId && !referenceGroup && (
             <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
               <section className="lg:col-span-3 glass rounded-3xl border border-[var(--border-color)] p-5 sm:p-6">
@@ -2107,6 +2188,7 @@ export default function Dashboard({ defaultType = '', mineOnly = false, targetUs
                       {colOn('status') && <th className={TABLE_TH}>Status</th>}
                       {colOn('stage') && <th className={TABLE_TH}>Stage</th>}
                       {colOn('date') && <th className={TABLE_TH}>Date</th>}
+                      {colOn('edited') && <th className={TABLE_TH} title="Who last changed anything on this shipment">Last Updated</th>}
                       {showBin && <th className="text-left px-2.5 py-3 text-[10px] font-bold tracking-wider text-red-500 dark:text-red-400 uppercase whitespace-nowrap">Deleted By</th>}
                     </>
                   )}
@@ -2189,6 +2271,16 @@ export default function Dashboard({ defaultType = '', mineOnly = false, targetUs
                       )}
                       {showCol('date') && (
                         <td className="px-2.5 py-3.5 text-sm text-[var(--text-secondary)] whitespace-nowrap">{fmtDDMMYYYY(s.createdAt)}<div className="text-[10px] text-[var(--text-muted)]">{agoLabel(s.createdAt)}</div></td>
+                      )}
+                      {defaultVariant && colOn('edited') && (
+                        <td className="px-2.5 py-3.5 text-xs whitespace-nowrap">
+                          {s.lastEditedAt ? (
+                            <div title={`${s.lastEditedByName || 'Someone'} last updated this on ${fmtDDMMYYYY(s.lastEditedAt)}`}>
+                              <div className="font-medium text-[var(--text-secondary)]">{String(s.lastEditedByName || 'Someone').split(' ')[0]}</div>
+                              <div className={`text-[10px] ${daysIdle(s.lastEditedAt) >= 3 && !['INVOICE_SENT', 'CANCELLED'].includes(s.currentStatus) && !s.isArchived ? 'text-amber-600 dark:text-amber-400 font-semibold' : 'text-[var(--text-muted)]'}`}>{editedLabel(s.lastEditedAt)}</div>
+                            </div>
+                          ) : <span className="text-[var(--text-muted)] opacity-50" title="No update recorded yet">—</span>}
+                        </td>
                       )}
                       {showBin && (
                         <td className="px-2.5 py-3.5 text-xs text-red-600 dark:text-red-400 font-medium whitespace-nowrap">{s.deletedBy || 'Unknown'}</td>
@@ -2297,6 +2389,7 @@ export default function Dashboard({ defaultType = '', mineOnly = false, targetUs
           ['HAWB', ff.hawb], ['MAWB', ff.mawb], ['SB / BOE', ch.sbNo || ch.boeNo],
           ['ETD', ff.etd ? fmtDDMMYYYY(ff.etd) : ''], ['ETA', ff.eta ? fmtDDMMYYYY(ff.eta) : ''],
           ['Freight', (hs.freightNames || []).join(', ')], ['Customs', (hs.customsNames || []).join(', ')],
+          ['Last updated', hs.lastEditedByName ? `${hs.lastEditedByName}, ${editedLabel(hs.lastEditedAt)}` : ''],
         ].filter(([k, v]) => v || ['HAWB', 'SB / BOE', 'ETD', 'ETA', 'Freight', 'Customs'].includes(k))
         return (
           <div onMouseEnter={cancelHide} onMouseLeave={clearHover} className="fixed z-30 rounded-3xl bg-[var(--bg-primary)] border border-[var(--border-color)] shadow-2xl p-5 flex flex-col gap-3 overflow-y-auto select-text" style={{ top, left, width: W, maxHeight: window.innerHeight - 16 }}>
@@ -2379,6 +2472,7 @@ export default function Dashboard({ defaultType = '', mineOnly = false, targetUs
                   {[
                     ['Freight', (peekShip.freightNames || []).join(', ')],
                     ['Customs', (peekShip.customsNames || []).join(', ')],
+                    ['Last updated', peekShip.lastEditedByName ? `${peekShip.lastEditedByName}, ${editedLabel(peekShip.lastEditedAt)}` : ''],
                     ['HAWB', (peekData?.freightForwarding || peekShip.freightForwarding)?.hawb],
                     ['SB / BOE', (peekData?.cha || peekShip.cha)?.sbNo || (peekData?.cha || peekShip.cha)?.boeNo],
                     ['ETD', (peekData?.freightForwarding || peekShip.freightForwarding)?.etd ? fmtDDMMYYYY((peekData?.freightForwarding || peekShip.freightForwarding).etd) : ''],

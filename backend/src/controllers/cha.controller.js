@@ -1,5 +1,5 @@
 const prisma = require('../utils/prisma');
-const { recomputeCurrentStatus, sendMilestoneEmailOnce } = require('./freightForwarding.controller'); // ✅ NEW — shared dynamic status logic
+const { recomputeCurrentStatus, sendMilestoneEmailOnce, tracked } = require('./freightForwarding.controller'); // ✅ NEW — shared dynamic status logic; tracked() records every change in the change log
 
 async function ensureCHA(shipmentId) {
   const existing = await prisma.cHA.findUnique({ where: { shipmentId } });
@@ -195,4 +195,15 @@ const updateHandOver = async (req, res) => {
   } catch (e) { console.error(e); res.status(500).json({ status: 'error', message: 'Failed' }); }
 };
 
-module.exports = { updateChecklist, updateBOE, updateDOCollection, updateOOC, updateGatePass, updatePOD, updateShippingBill, updateLEO, updateHandOver };
+// Every handler is wrapped so each change is recorded in the change log (who, which field, old and new value).
+module.exports = {
+  updateChecklist: tracked(updateChecklist),
+  updateBOE: tracked(updateBOE),
+  updateDOCollection: tracked(updateDOCollection),
+  updateOOC: tracked(updateOOC),
+  updateGatePass: tracked(updateGatePass),
+  updatePOD: tracked(updatePOD),
+  updateShippingBill: tracked(updateShippingBill),
+  updateLEO: tracked(updateLEO),
+  updateHandOver: tracked(updateHandOver)
+};

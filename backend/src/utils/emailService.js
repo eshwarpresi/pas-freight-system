@@ -333,6 +333,37 @@ async function sendDailyReportEmail(report, recipients) {
         </table>
       </div>` : '';
 
+    // Who updated what today, and what nobody has touched for days (from the change log). Left out when not available.
+    let activitySection = '';
+    const act = report.activity;
+    if (act) {
+      const cell = 'padding:6px 12px;font-size:12px;color:#1f2937;';
+      if (act.people && act.people.length > 0) {
+        activitySection += `
+      <div style="margin:16px 0 8px">
+        <h3 style="color:#0ea5e9;font-size:13px;margin:0 0 8px;padding-bottom:6px;border-bottom:2px solid #e0f2fe">✏️ Updates made today</h3>
+        <table style="width:100%;border-collapse:collapse">
+          <tr style="background:#f9fafb">
+            <td style="padding:6px 12px;font-size:10px;color:#9ca3af;text-transform:uppercase">Who</td>
+            <td style="padding:6px 12px;font-size:10px;color:#9ca3af;text-transform:uppercase;text-align:center">Shipments</td>
+            <td style="padding:6px 12px;font-size:10px;color:#9ca3af;text-transform:uppercase;text-align:center">Fields filled / changed</td>
+          </tr>
+          ${act.people.map((p) => `<tr><td style="${cell}font-weight:600">${esc(p.name)}</td><td style="${cell}text-align:center">${p.shipments}</td><td style="${cell}text-align:center">${p.fields}</td></tr>`).join('')}
+        </table>
+      </div>`;
+      }
+      if (act.idle && act.idle.total > 0) {
+        activitySection += `
+      <div style="margin:16px 0 8px">
+        <h3 style="color:#b45309;font-size:13px;margin:0 0 8px;padding-bottom:6px;border-bottom:2px solid #fef3c7">⏳ No update for ${act.idle.days}+ days (${act.idle.total})</h3>
+        <table style="width:100%;border-collapse:collapse">
+          ${act.idle.items.map((i) => `<tr><td style="${cell}font-weight:600;width:40%">${esc(i.refNo)}</td><td style="${cell}color:#6b7280">${esc(i.owner)}</td><td style="${cell}text-align:right;color:#b45309">${i.days} day${i.days === 1 ? '' : 's'}</td></tr>`).join('')}
+        </table>
+        ${act.idle.total > act.idle.items.length ? `<p style="margin:6px 12px 0;font-size:11px;color:#9ca3af">Showing the ${act.idle.items.length} that have waited longest.</p>` : ''}
+      </div>`;
+      }
+    }
+
     const html = `
     <div style="font-family:'Segoe UI',Arial,sans-serif;max-width:640px;margin:auto;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.08)">
       <div style="background:linear-gradient(135deg,#4f46e5,#3b82f6);padding:28px 24px;text-align:center">
@@ -343,6 +374,7 @@ async function sendDailyReportEmail(report, recipients) {
         ${statsRow}
         ${sections || '<p style="color:#9ca3af;text-align:center;font-size:12px">No activity recorded today.</p>'}
         ${employeeSection}
+        ${activitySection}
       </div>
       <div style="padding:16px 24px;background:#f1f5f9;text-align:center;border-top:1px solid #e5e7eb;margin-top:16px">
         <p style="margin:0;font-size:10px;color:#94a3b8">© ${new Date().getFullYear()} PAS Freight Services Pvt Ltd. All rights reserved.</p>

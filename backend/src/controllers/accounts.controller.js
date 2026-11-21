@@ -1,6 +1,6 @@
 const prisma = require('../utils/prisma');
 const { sendInvoiceReadyEmail } = require('../utils/emailService'); // ✅ NEW
-const { recomputeCurrentStatus, sendInvoiceReadyOnce } = require('./freightForwarding.controller'); // ✅ NEW — shared dynamic status logic
+const { recomputeCurrentStatus, sendInvoiceReadyOnce, tracked } = require('./freightForwarding.controller'); // ✅ NEW — shared dynamic status logic; tracked() records every change in the change log
 
 async function ensureAccounts(shipmentId) {
   const existing = await prisma.accounts.findUnique({ where: { shipmentId } });
@@ -288,4 +288,5 @@ const getAllInvoices = async (req, res) => {
   }
 };
 
-module.exports = { updateInvoice, updateInvoiceSending, getAllInvoices };
+// The two invoice handlers are wrapped so each change is recorded in the change log (who, which field, old and new value).
+module.exports = { updateInvoice: tracked(updateInvoice), updateInvoiceSending: tracked(updateInvoiceSending), getAllInvoices };

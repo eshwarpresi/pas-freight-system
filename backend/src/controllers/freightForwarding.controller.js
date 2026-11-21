@@ -96,6 +96,124 @@ function actorName(req) {
   return req.user?.name || req.user?.email || null;
 }
 
+// ─── CHANGE LOG (NEW) ───
+// Records "who changed what, from what to what" for every shipment detail,
+// so staff can see on the shipment itself what has already been updated
+// and by whom. One row per field that actually changed goes into
+// ShipmentChange; the shipment also remembers who touched it last.
+//
+// The edit handlers below are not changed. They are wrapped once at the
+// bottom of this file (see tracked()): a snapshot of the shipment is taken
+// before the handler runs and compared with the shipment afterwards, so
+// whatever the handler saved shows up in the log whichever way it saved it.
+//
+// Logging must never break a save. Every step here catches its own errors
+// and only writes them to the server log.
+const LOG_FIELDS = {
+  SHIPMENT: { refNo: 'Ref No', shipmentType: 'Mode', importExport: 'Import / Export', shipmentStage: 'Stage', currentStatus: 'Status', remarks: 'Remarks' },
+  FREIGHT: {
+    consigneeName: 'Consignee', shipperName: 'Shipper', agent: 'Agent', customerName: 'Customer', fromLocation: 'From', toLocation: 'To',
+    terms: 'Terms', portLocation: 'Port', sellingRate: 'Selling Rate', weight: 'Chargeable Weight', grossWeight: 'Gross Weight', cbm: 'CBM',
+    noOfPackages: 'No. of Packages', packageType: 'Package Type', containerType: 'Container Type', noOfContainers: 'No. of Containers',
+    vehicleType: 'Vehicle Type', transportMode: 'Transport Mode', commodityName: 'Commodity', notificationEmail: 'Notification Email',
+    enquiryDate: 'Enquiry Date', nominationDate: 'Nomination Date', bookingDate: 'Booking Date', pickupDate: 'Pickup Date',
+    etd: 'ETD', eta: 'ETA', mawb: 'MAWB', hawb: 'HAWB', awbDate: 'AWB Date', preAlertsSentDate: 'Pre-Alerts Sent Date', deliveryDate: 'Delivery Date'
+  },
+  CHA: {
+    jobNo: 'Job No', checklistDate: 'Checklist Date', checklistApprovalDate: 'Checklist Approval Date', boeNo: 'BOE No', boeDate: 'BOE Date',
+    doCollectionDate: 'DO Collection Date', oocDate: 'OOC Date', gatePassDate: 'Gate Pass Date', deliveryDate: 'Delivery Date',
+    trackingNumber: 'Tracking No', sbNo: 'SB No', sbDate: 'SB Date', leoDate: 'LEO Date', handOverDate: 'Hand Over Date'
+  },
+  ACCOUNTS: { invoiceNumber: 'Invoice No', invoiceDate: 'Invoice Date', sendingDate: 'Invoice Sending Date' }
+};
+
+// One comparable text value per field, so "12.50" and 12.5 are not seen as a change.
+function logValue(v) {
+  if (v === null || v === undefined || v === '') return null;
+  if (v instanceof Date) return backlogFmtDate(v);
+  if (typeof v === 'object' && typeof v.toNumber === 'function') return String(Number(v));
+  if (typeof v === 'number') return String(v);
+  const t = String(v).trim();
+  return t ? t.slice(0, 500) : null;
+}
+
+async function snapshotForLog(shipmentId) {
+  try {
+    const sh = await prisma.shipment.findUnique({ where: { id: shipmentId }, include: { freightForwarding: true, cha: true, accounts: true } });
+    if (!sh) return null;
+    const parts = { SHIPMENT: sh, FREIGHT: sh.freightForwarding, CHA: sh.cha, ACCOUNTS: sh.accounts };
+    const values = {};
+    for (const [module, fields] of Object.entries(LOG_FIELDS)) {
+      for (const field of Object.keys(fields)) values[`${module}.${field}`] = logValue(parts[module] ? parts[module][field] : null);
+    }
+    return { refNo: sh.refNo, values };
+  } catch (err) {
+    console.error('snapshotForLog failed:', err.message);
+    return null;
+  }
+}
+
+// Compares the shipment now with the snapshot taken before the change and saves one row per changed field.
+// opts: source ('USER' by default, or 'MAIL_FILL' / 'SYSTEM'), note, withStatus (also log currentStatus).
+// Status is normally worked out by the system from the filled-in fields, so it is left out unless the
+// person picked it on purpose.
+async function logChanges(req, shipmentId, before, opts = {}) {
+  try {
+    if (!before) return;
+    const after = await snapshotForLog(shipmentId);
+    if (!after) return;
+    const source = opts.source || 'USER';
+    const changedById = (req && req.user && req.user.id) || opts.changedById || null;
+    const changedByName = (req && actorName(req)) || opts.changedByName || null;
+    const rows = [];
+    for (const [module, fields] of Object.entries(LOG_FIELDS)) {
+      for (const field of Object.keys(fields)) {
+        const key = `${module}.${field}`;
+        if (key === 'SHIPMENT.currentStatus' && !opts.withStatus) continue;
+        const was = before.values[key];
+        const now = after.values[key];
+        if (was === now) continue;
+        rows.push({ shipmentId, refNo: after.refNo, module, field, oldValue: was, newValue: now, source, note: opts.note || null, changedById, changedByName });
+      }
+    }
+    if (rows.length === 0) return;
+    await prisma.shipmentChange.createMany({ data: rows });
+    if (source !== 'SYSTEM') {
+      await prisma.shipment.update({ where: { id: shipmentId }, data: { lastEditedById: changedById, lastEditedByName: changedByName, lastEditedAt: new Date() } });
+    }
+  } catch (err) {
+    console.error('logChanges failed:', err.message);
+  }
+}
+
+// Wraps an edit handler: snapshot before, run the handler as it always did, and once the answer has been
+// sent (and only if it succeeded) record what changed.
+function tracked(handler, opts = {}) {
+  return async (req, res) => {
+    const id = req.params && req.params.id;
+    const before = id ? await snapshotForLog(id) : null;
+    res.on('finish', () => { if (before && res.statusCode < 400) logChanges(req, id, before, opts); });
+    return handler(req, res);
+  };
+}
+
+// GET /freight/:id/changes - the change history shown on a shipment, newest first.
+const getShipmentChanges = async (req, res) => {
+  try {
+    const rows = await prisma.shipmentChange.findMany({ where: { shipmentId: req.params.id }, orderBy: { createdAt: 'desc' }, take: 200 });
+    const data = rows.map((r) => ({
+      id: r.id, module: r.module, field: r.field,
+      label: (LOG_FIELDS[r.module] && LOG_FIELDS[r.module][r.field]) || r.field,
+      oldValue: r.oldValue, newValue: r.newValue, source: r.source, note: r.note,
+      changedByName: r.changedByName, createdAt: r.createdAt
+    }));
+    res.json({ status: 'success', data });
+  } catch (error) {
+    console.error('Error getting shipment changes:', error);
+    res.status(500).json({ status: 'error', message: 'Failed to load the change history' });
+  }
+};
+
 // Who a customer email should appear to come from. Pass the logged-in user
 // ({name,email}) when known; otherwise falls back to the employee named on the
 // shipment's latest history entry, then to whoever created the shipment.
@@ -1369,7 +1487,7 @@ const getAllShipments = async (req, res) => {
         where, 
         select: { 
           id: true, refNo: true, currentStatus: true, shipmentStage: true, 
-          shipmentType: true, importExport: true, createdByName: true, createdAt: true, 
+          shipmentType: true, importExport: true, createdByName: true, createdAt: true, lastEditedByName: true, lastEditedAt: true, 
           freightForwarding: { 
             select: { 
               consigneeName: true, shipperName: true, hawb: true, mawb: true, agent: true, 
@@ -2195,6 +2313,52 @@ function getISTDayBounds(dateStr) {
   return { istDateStr, start, end };
 }
 
+// Who updated what today, and which shipments nobody has touched for a while. Both come from the change log,
+// so they only count updates made after the change log went live. Never allowed to break the daily report.
+const IDLE_DAYS = 3;
+const IDLE_WINDOW_DAYS = 60;   // older shipments are the backlog, which has its own page
+async function buildActivitySummary(start, end) {
+  try {
+    const changes = await prisma.shipmentChange.findMany({
+      where: { createdAt: { gte: start, lt: end }, source: { not: 'SYSTEM' } },
+      select: { shipmentId: true, changedByName: true }
+    });
+    const byPerson = new Map();
+    for (const c of changes) {
+      const name = c.changedByName || 'Unknown';
+      if (!byPerson.has(name)) byPerson.set(name, { name, shipmentIds: new Set(), fields: 0 });
+      const p = byPerson.get(name);
+      p.shipmentIds.add(c.shipmentId);
+      p.fields += 1;
+    }
+    const people = [...byPerson.values()]
+      .map((p) => ({ name: p.name, shipments: p.shipmentIds.size, fields: p.fields }))
+      .sort((a, b) => b.fields - a.fields);
+
+    const cutoff = new Date(Date.now() - IDLE_DAYS * 86400000);
+    const windowStart = new Date(Date.now() - IDLE_WINDOW_DAYS * 86400000);
+    const idleWhere = {
+      isDeleted: false, isArchived: false,
+      createdAt: { gte: windowStart },
+      NOT: { OR: [{ currentStatus: { in: ['CANCELLED', 'INVOICE_SENT', 'COMPLETED'] } }, { shipmentStage: 'Cancelled' }] },
+      OR: [{ lastEditedAt: { lt: cutoff } }, { AND: [{ lastEditedAt: null }, { createdAt: { lt: cutoff } }] }]
+    };
+    const [idleTotal, idleRows] = await Promise.all([
+      prisma.shipment.count({ where: idleWhere }),
+      prisma.shipment.findMany({ where: idleWhere, select: { refNo: true, createdByName: true, createdAt: true, lastEditedAt: true }, take: 300 })
+    ]);
+    const touched = (r) => new Date(r.lastEditedAt || r.createdAt).getTime();
+    const idle = idleRows
+      .sort((a, b) => touched(a) - touched(b))
+      .slice(0, 10)
+      .map((r) => ({ refNo: r.refNo, owner: r.createdByName || 'Unknown', days: Math.floor((Date.now() - touched(r)) / 86400000) }));
+    return { people, idle: { total: idleTotal, days: IDLE_DAYS, items: idle } };
+  } catch (err) {
+    console.error('buildActivitySummary failed:', err.message);
+    return null;
+  }
+}
+
 async function buildDailyReport(dateStr) {
   const { istDateStr, start, end } = getISTDayBounds(dateStr);
 
@@ -2238,6 +2402,7 @@ async function buildDailyReport(dateStr) {
   invoicedShipments.forEach((s) => bump(s.createdByName, 'invoiced'));
 
   const employeeBreakdown = Object.values(employeeMap).sort((a, b) => b.created - a.created);
+  const activity = await buildActivitySummary(start, end);
 
   return {
     date: istDateStr,
@@ -2245,7 +2410,8 @@ async function buildDailyReport(dateStr) {
     delivered: { count: deliveredShipments.length, items: deliveredShipments },
     invoiced: { count: invoicedShipments.length, items: invoicedShipments },
     statusChangesCount,
-    employeeBreakdown
+    employeeBreakdown,
+    activity
   };
 }
 
@@ -3162,7 +3328,7 @@ const bulkUpdateStatus = async (req, res) => {
     const cancelling = data.currentStatus === 'CANCELLED';
 
     // only touch shipments that actually exist and aren't in the Bin
-    const targets = await prisma.shipment.findMany({ where: { id: { in: ids }, isDeleted: false }, select: { id: true } });
+    const targets = await prisma.shipment.findMany({ where: { id: { in: ids }, isDeleted: false }, select: { id: true, refNo: true, currentStatus: true, shipmentStage: true } });
     const targetIds = targets.map((t) => t.id);
     if (targetIds.length === 0) {
       return res.status(404).json({ status: 'error', message: 'None of the selected shipments could be found' });
@@ -3180,6 +3346,20 @@ const bulkUpdateStatus = async (req, res) => {
         changedBy: actor
       }))
     });
+
+    // the change log: one row per shipment whose status or stage really changed
+    try {
+      const changeRows = [];
+      const base = { module: 'SHIPMENT', source: 'USER', note: 'Bulk change', changedById: (req.user && req.user.id) || null, changedByName: actor };
+      for (const t of targets) {
+        if (data.currentStatus && data.currentStatus !== t.currentStatus) changeRows.push({ ...base, shipmentId: t.id, refNo: t.refNo, field: 'currentStatus', oldValue: t.currentStatus, newValue: data.currentStatus });
+        if (data.shipmentStage && data.shipmentStage !== t.shipmentStage) changeRows.push({ ...base, shipmentId: t.id, refNo: t.refNo, field: 'shipmentStage', oldValue: t.shipmentStage || null, newValue: data.shipmentStage });
+      }
+      if (changeRows.length) await prisma.shipmentChange.createMany({ data: changeRows });
+      await prisma.shipment.updateMany({ where: { id: { in: targetIds } }, data: { lastEditedById: (req.user && req.user.id) || null, lastEditedByName: actor, lastEditedAt: new Date() } });
+    } catch (logErr) {
+      console.error('Bulk change log failed:', logErr.message);
+    }
 
     // dashboard numbers must reflect this immediately, not after the cache expires
     statsCache.clear();
@@ -3513,6 +3693,67 @@ const getBacklog = async (req, res) => {
   }
 };
 
+// ─── MY WORK (NEW) ───
+// "Needs your update": the shipments that are waiting on the logged-in person's team, with the fields still empty.
+// Each pipeline stage belongs to one team, so a shipment only shows up for the team whose turn it is:
+//   Freight stage -> Freight team,  Customs 1 / Customs 2 -> Customs team,  Invoice / FF Only / Transport / DO -> Accounts team.
+// scope=mine (default) = shipments the person created or co-handles; scope=team = every shipment waiting on their team.
+// The team comes from the user's profile (User.team). People without a team (admins) get an empty list.
+const MY_WORK_TEAM = { FREIGHT: 'freight', CUSTOMS: 'customs', ACCOUNTS: 'invoice' };
+const MY_WORK_STAGES = { freight: ['nominated'], customs: ['customs1', 'customs2'], invoice: ['invoice', 'simple'] };
+const MY_WORK_LIMIT = 100;
+
+const getMyWork = async (req, res) => {
+  try {
+    const scope = req.query.scope === 'team' ? 'team' : 'mine';
+    const me = req.user && req.user.id ? await prisma.user.findUnique({ where: { id: req.user.id }, select: { team: true } }) : null;
+    const team = MY_WORK_TEAM[String((me && me.team) || '').toUpperCase()] || null;
+    if (!team) return res.json({ status: 'success', data: { team: null, scope, total: 0, rows: [] } });
+
+    const mineWhere = { OR: [{ createdById: req.user.id }, { coHandlerId: req.user.id }] };
+    const idToStage = new Map();
+    for (const stage of MY_WORK_STAGES[team]) {
+      const where = getPipelineStageWhere(stage, false);
+      const found = await prisma.shipment.findMany({ where: scope === 'mine' ? { AND: [where, mineWhere] } : where, select: { id: true } });
+      for (const r of found) { if (!idToStage.has(r.id)) idToStage.set(r.id, stage); }
+    }
+
+    const ids = [...idToStage.keys()];
+    const rows = [];
+    for (let i = 0; i < ids.length; i += 500) {
+      const part = await prisma.shipment.findMany({
+        where: { id: { in: ids.slice(i, i + 500) } },
+        select: { id: true, refNo: true, shipmentType: true, importExport: true, createdByName: true, createdAt: true, lastEditedAt: true, lastEditedByName: true, ...BACKLOG_INCLUDE }
+      });
+      for (const sh of part) {
+        const missing = getMissingFields(sh).filter((k) => BACKLOG_FIELD_BY_KEY[k].team === team);
+        if (!missing.length) continue;
+        const f = sh.freightForwarding || {};
+        rows.push({
+          id: sh.id,
+          refNo: sh.refNo,
+          shipmentType: sh.shipmentType || '',
+          importExport: sh.importExport === 'Export' ? 'Export' : 'Import',
+          consignee: f.consigneeName || f.customerName || '',
+          createdByName: sh.createdByName || '',
+          stage: idToStage.get(sh.id),
+          missing: missing.map((k) => BACKLOG_FIELD_BY_KEY[k].label),
+          lastEditedAt: sh.lastEditedAt,
+          lastEditedByName: sh.lastEditedByName || '',
+          createdAt: sh.createdAt
+        });
+      }
+    }
+    // the ones nobody has touched for the longest come first
+    const touched = (r) => new Date(r.lastEditedAt || r.createdAt).getTime();
+    rows.sort((a, b) => touched(a) - touched(b));
+    res.json({ status: 'success', data: { team, scope, total: rows.length, rows: rows.slice(0, MY_WORK_LIMIT) } });
+  } catch (error) {
+    console.error('Error getting my work:', error);
+    res.status(500).json({ status: 'error', message: 'Failed to load your pending work' });
+  }
+};
+
 // POST /freight/backlog/import   body: { rows: [{ id, refNo, fields: { key: "value" } }], apply: false }
 // apply:false  = check only (preview), nothing is saved.
 // apply:true   = save the rows that passed the checks.
@@ -3592,6 +3833,7 @@ const importBacklog = async (req, res) => {
       for (const out of results) {
         if (out.status !== 'update') continue;
         try {
+          const before = await snapshotForLog(out.id);
           const data = {};
           const tables = {};
           for (const x of out._staged) { (tables[x.f.table] = tables[x.f.table] || {})[x.f.key] = x.value; }
@@ -3599,6 +3841,7 @@ const importBacklog = async (req, res) => {
           data.statusHistory = { create: { status: 'DATA_IMPORT', remarks: `Backlog clean-up filled: ${out.updates.map((u) => u.label).join(', ')}`, ...(actor ? { changedBy: actor } : {}) } };
           await prisma.shipment.update({ where: { id: out.id }, data });
           await recomputeCurrentStatus(out.id, { silent: true });
+          await logChanges(req, out.id, before, { note: 'Backlog clean-up' });
           out.saved = true;
         } catch (err) {
           console.error('Backlog import failed for', out.refNo, err.message);
@@ -3684,6 +3927,7 @@ const locateShipments = async (req, res) => {
 module.exports = { 
   locateShipments, // ✅ NEW — says where a searched shipment is (Active stage / Archive / Bin / Cancelled)
   getBacklog, // ✅ NEW — Backlog Clean-up list
+  getMyWork, // ✅ NEW — "Needs your update" on the home page
   importBacklog, // ✅ NEW — Excel bulk import for the Backlog Clean-up page
   getMissingFields, // used by the tests
   getStaleEnquiries: cleanup.getStaleEnquiries, // ✅ NEW — weekly clean-up list
@@ -3768,3 +4012,32 @@ module.exports = {
   updateSchedule, 
   updateAWB 
 };
+
+// Every edit handler is wrapped so each change lands in the change log (see tracked() near the top).
+// Stage and manual Status are the two that can change the status on purpose, so they log it too.
+Object.assign(module.exports, {
+  updateRefNo: tracked(updateRefNo),
+  updateConsignee: tracked(updateConsignee),
+  updateShipper: tracked(updateShipper),
+  updateAgent: tracked(updateAgent),
+  updateShipmentType: tracked(updateShipmentType),
+  updateImportExport: tracked(updateImportExport),
+  updateStage: tracked(updateStage, { withStatus: true }),
+  updateManualStatus: tracked(updateManualStatus, { withStatus: true }),
+  updateRemarks: tracked(updateRemarks),
+  updateFromLocation: tracked(updateFromLocation),
+  updateToLocation: tracked(updateToLocation),
+  updateTerms: tracked(updateTerms),
+  updateRates: tracked(updateRates),
+  updateCBM: tracked(updateCBM),
+  updatePortLocation: tracked(updatePortLocation),
+  updateNomination: tracked(updateNomination),
+  updateBooking: tracked(updateBooking),
+  updatePickup: tracked(updatePickup),
+  updateSchedule: tracked(updateSchedule),
+  updateAWB: tracked(updateAWB),
+  getShipmentChanges, // ✅ NEW — change history for one shipment
+  logChanges, // ✅ NEW — used by the Customs and Accounts controllers and the mail-filler route
+  snapshotForLog, // ✅ NEW — same
+  tracked // ✅ NEW — same
+});

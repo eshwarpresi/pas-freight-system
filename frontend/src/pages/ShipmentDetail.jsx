@@ -426,29 +426,34 @@ function getCompletenessSections(sh) {
   const simple = ['Transport', 'DO Release', 'FF Only'].includes(sh.shipmentType)
   const chaOnly = sh.shipmentType === 'CHA Only'
   const isExport = sh.importExport === 'Export'
-  const section = (title, tab, pairs) => ({ title, tab, total: pairs.length, missing: missingOf(pairs) })
+  // Each line is [label, current value, key]. The key is MODULE.field as the change log
+  // stores it, so "who filled this in" can be looked up for every line.
+  const section = (title, tab, pairs) => ({
+    title, tab, total: pairs.length, missing: missingOf(pairs),
+    items: pairs.map(([label, v, key]) => ({ label, key, done: !isBlank(v) }))
+  })
   const sections = []
   if (!simple && !chaOnly) {
     sections.push(section('Freight', 'freight', [
-      ['Consignee Name', ff.consigneeName], ['Shipper Name', ff.shipperName],
-      ['Gross Weight', ff.grossWeight], ['Chargeable Weight', ff.weight],
-      ['Nomination Date', ff.nominationDate], ['Booking Date', ff.bookingDate], ['Pickup Date', ff.pickupDate],
-      ['ETD', ff.etd], ['ETA', ff.eta],
-      ['MAWB', ff.mawb], ['HAWB', ff.hawb], ['AWB Date', ff.awbDate],
-      ['Pre-Alerts Sent On', ff.preAlertsSentDate], ['DO Collection Date', cha.doCollectionDate]
+      ['Consignee Name', ff.consigneeName, 'FREIGHT.consigneeName'], ['Shipper Name', ff.shipperName, 'FREIGHT.shipperName'],
+      ['Gross Weight', ff.grossWeight, 'FREIGHT.grossWeight'], ['Chargeable Weight', ff.weight, 'FREIGHT.weight'],
+      ['Nomination Date', ff.nominationDate, 'FREIGHT.nominationDate'], ['Booking Date', ff.bookingDate, 'FREIGHT.bookingDate'], ['Pickup Date', ff.pickupDate, 'FREIGHT.pickupDate'],
+      ['ETD', ff.etd, 'FREIGHT.etd'], ['ETA', ff.eta, 'FREIGHT.eta'],
+      ['MAWB', ff.mawb, 'FREIGHT.mawb'], ['HAWB', ff.hawb, 'FREIGHT.hawb'], ['AWB Date', ff.awbDate, 'FREIGHT.awbDate'],
+      ['Pre-Alerts Sent On', ff.preAlertsSentDate, 'FREIGHT.preAlertsSentDate'], ['DO Collection Date', cha.doCollectionDate, 'CHA.doCollectionDate']
     ]))
   }
   if (!simple) {
     sections.push(section('Customs', 'cha', [
-      ['Job No', cha.jobNo], ['Checklist Date', cha.checklistDate], ['Approval Date', cha.checklistApprovalDate],
+      ['Job No', cha.jobNo, 'CHA.jobNo'], ['Checklist Date', cha.checklistDate, 'CHA.checklistDate'], ['Approval Date', cha.checklistApprovalDate, 'CHA.checklistApprovalDate'],
       ...(isExport
-        ? [['SB No', cha.sbNo], ['SB Date', cha.sbDate], ['LEO Date', cha.leoDate], ['Hand Over Date', cha.handOverDate]]
+        ? [['SB No', cha.sbNo, 'CHA.sbNo'], ['SB Date', cha.sbDate, 'CHA.sbDate'], ['LEO Date', cha.leoDate, 'CHA.leoDate'], ['Hand Over Date', cha.handOverDate, 'CHA.handOverDate']]
         // Tracking No is optional, so it is not listed as missing
-        : [['BOE No', cha.boeNo], ['BOE Date', cha.boeDate], ['OOC Date', cha.oocDate], ['Gate Pass Date', cha.gatePassDate], ['Delivery Date', cha.deliveryDate]])
+        : [['BOE No', cha.boeNo, 'CHA.boeNo'], ['BOE Date', cha.boeDate, 'CHA.boeDate'], ['OOC Date', cha.oocDate, 'CHA.oocDate'], ['Gate Pass Date', cha.gatePassDate, 'CHA.gatePassDate'], ['Delivery Date', cha.deliveryDate, 'CHA.deliveryDate']])
     ]))
   }
   sections.push(section('Invoice', 'accounts', [
-    ['Invoice No', acc.invoiceNumber], ['Invoice Date', acc.invoiceDate], ['Sending Date', acc.sendingDate]
+    ['Invoice No', acc.invoiceNumber, 'ACCOUNTS.invoiceNumber'], ['Invoice Date', acc.invoiceDate, 'ACCOUNTS.invoiceDate'], ['Sending Date', acc.sendingDate, 'ACCOUNTS.sendingDate']
   ]))
   return sections
 }
@@ -497,6 +502,130 @@ function CompletenessPanel({ shipment, sections, onOpenTab }) {
   )
 }
 
+// ─── WHO UPDATED WHAT ───
+// Every required field, split into done and still to do, with the person and time next to each
+// finished one. The names come from the change log (GET /freight/shipments/:id/changes).
+// Fields that were filled in before the log existed show "updated earlier" instead of a name.
+const CHANGE_SOURCE_LABEL = { MAIL_FILL: 'filled from a mail', SYSTEM: 'by the system' }
+function whenShort(date) {
+  const d = new Date(date)
+  if (isNaN(d.getTime())) return ''
+  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) + ', ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+}
+// 2026-11-25 -> 25-11-2026, anything else is shown as it is
+function showValue(v) {
+  if (v === null || v === undefined || v === '') return 'empty'
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v))
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : String(v).replace(/_/g, ' ')
+}
+
+function FieldOwners({ shipment, sections, changes, onOpenTab }) {
+  const [open, setOpen] = useState(true)
+  if (!shipment || shipment.currentStatus === 'CANCELLED') return null
+  // newest first, so the first change seen for a field is the latest one that put a value in it
+  const lastFill = {}
+  ;(changes || []).forEach((c) => {
+    const k = `${c.module}.${c.field}`
+    if (c.newValue !== null && c.newValue !== undefined && !lastFill[k]) lastFill[k] = c
+  })
+  const doneCount = sections.reduce((n, sec) => n + sec.items.filter((it) => it.done).length, 0)
+  const totalCount = sections.reduce((n, sec) => n + sec.items.length, 0)
+  return (
+    <section className="card p-4">
+      <button type="button" onClick={() => setOpen(!open)} className="w-full flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-left">
+        <span className="flex items-center gap-2">
+          <ClipboardCheck size={16} className="text-[var(--text-secondary)]" />
+          <span className="text-sm font-semibold text-[var(--text-primary)]">Who updated what</span>
+          <span className="text-xs text-[var(--text-muted)]">{doneCount} of {totalCount} required fields done</span>
+        </span>
+        <span className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+          {shipment.lastEditedByName ? `Last updated by ${shipment.lastEditedByName}, ${whenShort(shipment.lastEditedAt)}` : 'No update recorded yet'}
+          <ChevronDown size={14} className={open ? 'rotate-180 transition-transform' : 'transition-transform'} />
+        </span>
+      </button>
+      {open && (
+        <div className="mt-3 space-y-4">
+          {sections.map((sec) => {
+            const done = sec.items.filter((it) => it.done).length
+            return (
+              <div key={sec.title}>
+                <div className="flex items-center gap-2 mb-1.5">
+                  <button type="button" onClick={() => onOpenTab(sec.tab)} className="text-xs font-semibold text-[var(--text-primary)] underline underline-offset-2 decoration-[var(--route)] decoration-2">{sec.title}</button>
+                  <span className="text-xs text-[var(--text-muted)]">{done} of {sec.items.length} done</span>
+                </div>
+                <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-1">
+                  {sec.items.map((it) => {
+                    const c = it.done ? lastFill[it.key] : null
+                    return (
+                      <li key={it.label} className="flex items-start gap-2 py-1">
+                        {it.done
+                          ? <Check size={14} className="mt-0.5 shrink-0 text-[var(--route)]" />
+                          : <span className="mt-1 w-3 h-3 shrink-0 rounded-full border-2 border-[var(--input-border)]" />}
+                        <div className="min-w-0">
+                          <p className={`text-xs leading-tight ${it.done ? 'text-[var(--text-primary)]' : 'font-semibold text-[var(--text-primary)]'}`}>{it.label}</p>
+                          <p className="text-[11px] leading-tight text-[var(--text-secondary)] mt-0.5">
+                            {!it.done
+                              ? 'Still to do'
+                              : c
+                                ? `${c.changedByName || 'Someone'} · ${whenShort(c.createdAt)}${CHANGE_SOURCE_LABEL[c.source] ? ' · ' + CHANGE_SOURCE_LABEL[c.source] : ''}`
+                                : 'Updated earlier (no record of who)'}
+                          </p>
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </section>
+  )
+}
+
+// The full list of changes on this shipment, newest first: who, what, from what to what, and when.
+function ChangeHistory({ changes }) {
+  const [showAll, setShowAll] = useState(false)
+  const list = changes || []
+  const shown = showAll ? list : list.slice(0, 30)
+  const sentence = (c) => {
+    const hasOld = c.oldValue !== null && c.oldValue !== undefined && c.oldValue !== ''
+    const hasNew = c.newValue !== null && c.newValue !== undefined && c.newValue !== ''
+    if (!hasNew) return <>cleared <b>{c.label}</b> (it was {showValue(c.oldValue)})</>
+    if (!hasOld) return <>set <b>{c.label}</b> to {showValue(c.newValue)}</>
+    return <>changed <b>{c.label}</b> from {showValue(c.oldValue)} to {showValue(c.newValue)}</>
+  }
+  return (
+    <div className="mb-8">
+      <h3 className="text-base font-semibold mb-1 text-[var(--text-primary)]">Who changed what</h3>
+      <p className="text-xs text-[var(--text-muted)] mb-4">Every detail that is changed on this shipment is listed here with the person and the time.</p>
+      {list.length === 0
+        ? <p className="text-sm text-[var(--text-secondary)]">No changes recorded yet. Changes made from now on will appear here.</p>
+        : (
+          <>
+            <ul className="space-y-2.5">
+              {shown.map((c) => (
+                <li key={c.id} className="flex items-start gap-3 text-sm">
+                  <span className="mt-0.5 w-7 h-7 rounded-full bg-[var(--bg-tertiary)] border border-[var(--border-color)] flex items-center justify-center text-xs font-bold text-[var(--text-primary)] shrink-0">{(c.changedByName || '?').charAt(0).toUpperCase()}</span>
+                  <div className="min-w-0">
+                    <p className="text-[var(--text-primary)]"><b>{c.changedByName || 'Someone'}</b> {sentence(c)}</p>
+                    <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                      {whenShort(c.createdAt)}{CHANGE_SOURCE_LABEL[c.source] ? ' · ' + CHANGE_SOURCE_LABEL[c.source] : ''}{c.note ? ' · ' + c.note : ''}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            {list.length > 30 && !showAll && (
+              <button type="button" onClick={() => setShowAll(true)} className="mt-3 text-xs font-semibold text-[var(--text-primary)] underline underline-offset-2">Show all {list.length} changes</button>
+            )}
+          </>
+        )}
+    </div>
+  )
+}
+
 export default function ShipmentDetail() {
   const { id } = useParams(); const [searchParams] = useSearchParams(); const { addToast } = useToast(); const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -532,13 +661,21 @@ export default function ShipmentDetail() {
     staleTime: 0, gcTime: 0,
   })
 
+  // The change log: who changed which detail. Kept separate from the shipment itself so the page
+  // still opens normally if this cannot be loaded.
+  const { data: changes = [] } = useQuery({
+    queryKey: ['shipment-changes', id],
+    queryFn: async () => { const r = await api.get(`/freight/shipments/${id}/changes`, { params: { _t: Date.now() } }); return r.data.data },
+    enabled: !!id, staleTime: 0, retry: 0,
+  })
+
   useEffect(() => {
     if (!socket || !id) return
     const handleStatusUpdate = (data) => {
       if (data.id === id) { addToast(`Status changed to: ${data.status}`, 'info'); queryClient.invalidateQueries({ queryKey: ['shipment', id] }); queryClient.invalidateQueries({ queryKey: ['shipments'] }) }
     }
     const handleUpdate = (data) => {
-      if (data.id === id) { setLiveEditBy(data.user || 'Someone'); setTimeout(() => setLiveEditBy(null), 3000); queryClient.invalidateQueries({ queryKey: ['shipment', id] }) }
+      if (data.id === id) { setLiveEditBy(data.user || 'Someone'); setTimeout(() => setLiveEditBy(null), 3000); queryClient.invalidateQueries({ queryKey: ['shipment', id] }); setTimeout(() => queryClient.invalidateQueries({ queryKey: ['shipment-changes', id] }), 900) }
     }
     socket.on('shipment:statusUpdate', handleStatusUpdate)
     socket.on('shipment:update', handleUpdate)
@@ -646,6 +783,8 @@ export default function ShipmentDetail() {
       queryClient.invalidateQueries({ queryKey: ['shipments'] })
       queryClient.invalidateQueries({ queryKey: ['shipments-full-stats'] })
       queryClient.invalidateQueries({ queryKey: ['shipments-total-stats'] })
+      // the server writes the change log a moment after it answers, so look again shortly
+      setTimeout(() => queryClient.invalidateQueries({ queryKey: ['shipment-changes', id] }), 900)
       // Remember which section this save touched, so reopening scrolls back to it
       const slug = SECTION_KEY_TO_SLUG[variables.section]
       if (slug) { try { localStorage.setItem(`pas_last_field_${id}`, slug) } catch {} }
@@ -1085,6 +1224,8 @@ export default function ShipmentDetail() {
 
       <CompletenessPanel shipment={shipment} sections={sections} onOpenTab={setActiveTab} />
 
+      <FieldOwners shipment={shipment} sections={sections} changes={changes} onOpenTab={setActiveTab} />
+
       <section className="card p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 mb-3">
           <h2 className="text-sm font-semibold text-[var(--text-primary)]">{workflowName}</h2>
@@ -1246,6 +1387,7 @@ export default function ShipmentDetail() {
           <Section title="Invoice" icon={Banknote}><div className="grid grid-cols-1 sm:grid-cols-2 gap-3"><Field label="Invoice No" value={accounts.invoiceNumber} onSave={v => saveField({ section: 'invoice', data: { invoiceNumber: v } })} /><Field label="Invoice Date" value={Fmt(accounts.invoiceDate)} onSave={v => saveField({ section: 'invoice', data: { invoiceDate: v } })} type="date" /></div></Section><Section title="Invoice Sending" icon={Send}><Field label="Sending Date" value={Fmt(accounts.sendingDate)} onSave={v => saveField({ section: 'invoiceSend', data: { sendingDate: v } })} type="date" /></Section></div>}
 
         {activeTab==='history'&&<div>
+          <ChangeHistory changes={changes} />
           <h3 className="text-base font-semibold mb-4 text-[var(--text-primary)]">Status Timeline</h3>
           {shipment.statusHistory?.length>0
             ? <ol className="relative ml-2 border-l-2 border-[var(--border-color)] space-y-5">

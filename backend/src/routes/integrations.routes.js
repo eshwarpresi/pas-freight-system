@@ -167,6 +167,13 @@ const refreshCaches = () => {
   try { require('../controllers/freightForwarding.controller').clearStatsCache(); } catch (e) {}
   try { require('../services/reminders.service').clearOverviewCache(); } catch (e) {}
 };
+// Change log (who changed what). The same record the DSR keeps for edits made in the app; it never stops a save.
+// `who` is a person's name or the name of the other program that made the change.
+const snap = (id) => require('../controllers/freightForwarding.controller').snapshotForLog(id);
+const logIt = (id, before, who, opts) => {
+  const source = opts && opts.source ? opts.source : (/mail/i.test(who || '') ? 'MAIL_FILL' : 'SYSTEM');
+  return require('../controllers/freightForwarding.controller').logChanges({ user: { name: who } }, id, before, { ...opts, source, changedByName: who });
+};
 
 // Quotation software asks: "give me the details of this DSR reference" (to pre-fill a quotation)
 router.get('/shipment/:ref', async (req, res) => {
@@ -241,6 +248,7 @@ router.post('/shipment/:ref/stage', async (req, res) => {
     const note = s(req.body?.note) ? s(req.body.note).slice(0, 300) : null;
     const sh = await findByRef(req.params.ref);
     if (!sh) return res.status(404).json({ status: 'error', message: 'No shipment with this reference in the DSR' });
+    const before = await snap(sh.id);
 
     // LOST: the customer did not take the quotation → the shipment is cancelled in the DSR.
     // Only allowed while it is still at enquiry / quoted / nomination (never cancels a shipment that is already moving).
@@ -261,6 +269,7 @@ router.post('/shipment/:ref/stage', async (req, res) => {
           statusHistory: { create: { status: 'CANCELLED', remarks: `Quotation${quoteNo ? ' ' + quoteNo : ''} lost — shipment cancelled${reason ? ' (' + reason + ')' : ''}`, changedBy: 'Quotation software' } },
         },
       });
+      await logIt(sh.id, before, by, { withStatus: true, note: `Quotation${quoteNo ? ' ' + quoteNo : ''} lost${reason ? ': ' + reason : ''}` });
       refreshCaches();
       return res.json({ status: 'success', data: { refNo: sh.refNo, stage: 'Cancelled', moved: true, applied: [], skipped: [] } });
     }
@@ -328,6 +337,7 @@ router.post('/shipment/:ref/stage', async (req, res) => {
       });
     }
     await recompute(sh.id);
+    await logIt(sh.id, before, by, { withStatus: reopened, note: note || (quoteNo ? `Quotation ${quoteNo}` : null) });
     refreshCaches();
     res.json({ status: 'success', data: { refNo: sh.refNo, stage: finalStage, moved, applied, skipped } });
   } catch (err) {
@@ -345,6 +355,7 @@ router.post('/shipment/:ref/document', async (req, res) => {
     if (!guard(req, res)) return;
     const sh = await findByRef(req.params.ref);
     if (!sh) return res.status(404).json({ status: 'error', message: 'No shipment with this reference in the DSR' });
+    const before = await snap(sh.id);
     const isFC = /freight/i.test(String(req.body?.docType || ''));
     const label = isFC ? 'Freight Certificate' : 'CAN';
     const jobNo = s(req.body?.jobNo);
@@ -374,6 +385,7 @@ router.post('/shipment/:ref/document', async (req, res) => {
       data: { statusHistory: { create: notes.map((r) => ({ status: sh.currentStatus || 'ENQUIRY', remarks: r, changedBy: 'CAN/FC software' })) } },
     });
     await recompute(sh.id);
+    await logIt(sh.id, before, 'CAN/FC software', { note: `${label} prepared${jobNo ? ' (Job No ' + jobNo + ')' : ''}` });
     refreshCaches();
     res.json({ status: 'success', data: { refNo: sh.refNo, applied } });
   } catch (err) {
@@ -390,6 +402,7 @@ router.post('/shipment/:ref/rate-request', async (req, res) => {
     if (!guard(req, res)) return;
     const sh = await findByRef(req.params.ref);
     if (!sh) return res.status(404).json({ status: 'error', message: 'No shipment with this reference in the DSR' });
+    const before = await snap(sh.id);
     const count = Math.max(0, parseInt(req.body?.count, 10) || 0);
     const by = s(req.body?.by) || 'Mailer';
     const lists = Array.isArray(req.body?.lists) ? req.body.lists.map((x) => s(x)).filter(Boolean).slice(0, 12) : [];
@@ -406,6 +419,7 @@ router.post('/shipment/:ref/rate-request', async (req, res) => {
       },
     });
     await recompute(sh.id);
+    await logIt(sh.id, before, by, { source: by === 'Mailer' ? 'SYSTEM' : 'USER', note: remarks });
     refreshCaches();
     res.json({ status: 'success', data: { refNo: sh.refNo } });
   } catch (err) {
@@ -470,9 +484,12 @@ router.post('/shipment/:ref/fill', async (req, res) => {
     const evidence = req.body?.evidence && typeof req.body.evidence === 'object' ? req.body.evidence : {};
     const apply = req.body?.apply === true;
     const actor = 'Customer mail';
+    // What the change log shows for each value: the mail it was read from, quoted
+    const notes = {};
+    for (const key of Object.keys(fields)) notes[key] = ('Customer mail' + (evidence[key] ? ': "' + clean(evidence[key], 200) + '"' : '')).slice(0, 300);
 
     const out = await new Promise((resolve, reject) => {
-      const fakeReq = { body: { rows: [{ id: sh.id, fields }], apply }, user: { name: actor } };
+      const fakeReq = { body: { rows: [{ id: sh.id, fields }], apply }, user: { name: actor }, changeLog: { source: 'MAIL_FILL', note: 'Customer mail', notes, changedByName: 'Auto-fill' } };
       const fakeRes = { code: 200, status(c) { this.code = c; return this; }, json(j) { resolve({ code: this.code, body: j }); } };
       Promise.resolve(freightCtl().importBacklog(fakeReq, fakeRes)).catch(reject);
     });
