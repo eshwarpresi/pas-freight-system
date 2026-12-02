@@ -444,7 +444,7 @@ export default function Dashboard({ defaultType = '', mineOnly = false, targetUs
   }, [defaultType])
 
   // ─── TOTAL STATS - CORRECT QUERY KEY ───
-  const { data: totalStats } = useQuery({
+  const { data: totalStats, dataUpdatedAt: totalUpdatedAt } = useQuery({
     queryKey: ['shipments-total-stats', showArchived, scopeKey],
     queryFn: async () => {
       const isArchivedParam = showArchived ? 'true' : 'false'
@@ -453,8 +453,9 @@ export default function Dashboard({ defaultType = '', mineOnly = false, targetUs
       })
       return res.data.pagination?.total || 0
     },
-    staleTime: 120000,
-    refetchInterval: 120000, // safety net: the number corrects itself within 2 min even if live updates are down
+    staleTime: 15000,
+    refetchInterval: 30000, // safety net: the number corrects itself within 30 seconds even if live updates are down
+    refetchOnWindowFocus: true, // coming back to this tab always shows fresh numbers
   })
 
   // ─── TODAY'S SHIPMENTS COUNT (NEW) ───
@@ -476,7 +477,7 @@ export default function Dashboard({ defaultType = '', mineOnly = false, targetUs
   // just the current page) via /freight/shipments/stats. Uses the exact
   // same filters as the main shipments query, so the numbers always
   // describe what's on screen.
-  const { data: fullStats } = useQuery({
+  const { data: fullStats, dataUpdatedAt: statsUpdatedAt } = useQuery({
     queryKey: ['shipments-full-stats', statusFilter, shipmentTypeFilter, showArchived, debouncedSearch, createdFrom, createdTo, employeeId, scopeKey],
     queryFn: async () => {
       const params = { isArchived: showArchived ? 'true' : 'false', ...scopeParams }
@@ -490,9 +491,27 @@ export default function Dashboard({ defaultType = '', mineOnly = false, targetUs
       return res.data?.data || null
     },
     enabled: !showBin,
-    staleTime: 60000,
-    refetchInterval: 120000, // safety net, as above
+    staleTime: 15000,
+    refetchInterval: 30000, // safety net, as above
+    refetchOnWindowFocus: true,
   })
+
+  // Manual refresh for the numbers, and a label showing how old they are, so two screens can be compared at a glance.
+  const [refreshingNumbers, setRefreshingNumbers] = useState(false)
+  const numbersUpdatedAt = Math.min(totalUpdatedAt || 0, statsUpdatedAt || 0) || Math.max(totalUpdatedAt || 0, statsUpdatedAt || 0)
+  const refreshNumbers = async () => {
+    setRefreshingNumbers(true)
+    try {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['shipments'] }),
+        queryClient.invalidateQueries({ queryKey: ['shipments-total-stats'] }),
+        queryClient.invalidateQueries({ queryKey: ['shipments-full-stats'] }),
+        queryClient.invalidateQueries({ queryKey: ['shipments-today-count'] }),
+      ])
+    } finally {
+      setRefreshingNumbers(false)
+    }
+  }
 
   useEffect(() => {
     if (liveNotification) {
@@ -1679,6 +1698,10 @@ export default function Dashboard({ defaultType = '', mineOnly = false, targetUs
             <span className="text-sm text-[var(--text-secondary)] font-medium">{todayDate}</span>
             <span className="text-[11px] font-semibold tracking-wider text-indigo-600 dark:text-indigo-400 uppercase bg-indigo-100 dark:bg-indigo-900/40 px-2.5 py-0.5 rounded-md">Shipments</span>
             <span className="text-xs text-[var(--text-secondary)] font-medium">{overallTotal} total</span>
+            <button type="button" onClick={refreshNumbers} disabled={refreshingNumbers} title="Reload the numbers now" className="flex items-center gap-1 text-[10px] text-[var(--text-secondary)] bg-[var(--bg-secondary)] hover:text-indigo-600 px-2 py-0.5 rounded-full disabled:opacity-60">
+              <RefreshCw size={10} className={refreshingNumbers ? 'animate-spin' : ''} />
+              {numbersUpdatedAt ? `Updated ${new Date(numbersUpdatedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : 'Refresh'}
+            </button>
             {binCount > 0 && !showBin && !mineOnly && !targetUserId && (
               <span className="flex items-center gap-1 text-[10px] text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/30 px-2 py-0.5 rounded-full cursor-pointer" onClick={() => toggleView('bin')}>
                 <Trash2 size={10} /> {binCount} in bin
