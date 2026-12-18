@@ -34,15 +34,13 @@ const i = (v) => { const x = parseInt(v, 10); return Number.isFinite(x) ? x : nu
 const d = (v) => { if (!v) return null; const x = new Date(v); return isNaN(x) ? null : x; };
 
 // Same shared-counter rule as "Generate reference number" (skips numbers ending in 3 or 7).
-async function nextRefNo(prefix, initials) {
+// A reference is the prefix, the year and the number (e.g. TPI262206). Initials are no longer used:
+// if an older screen still sends them they are ignored.
+async function nextRefNo(prefix) {
   const code = String(prefix || '').trim().toUpperCase();
-  const ini = String(initials || '').trim().toUpperCase();
-  if (!code || !ini) return null;
-  const [p, a] = await Promise.all([
-    prisma.referencePrefix.findUnique({ where: { code } }),
-    prisma.referenceInitial.findUnique({ where: { code: ini } }),
-  ]);
-  if (!p || !a) return null;
+  if (!code) return null;
+  const p = await prisma.referencePrefix.findUnique({ where: { code } });
+  if (!p) return null;
   await prisma.referenceCounter.upsert({ where: { id: 'global' }, update: {}, create: { id: 'global', value: 0 } });
   let value;
   for (;;) {
@@ -52,7 +50,7 @@ async function nextRefNo(prefix, initials) {
   }
   const ist = new Date(Date.now() + 5.5 * 3600 * 1000);
   const yy = String(ist.getUTCFullYear()).slice(-2);
-  return `${code}${yy}${String(value).padStart(4, '0')}-${ini}`;
+  return `${code}${yy}${String(value).padStart(4, '0')}`;
 }
 
 router.post('/quotation/nominated', async (req, res) => {
@@ -73,8 +71,8 @@ router.post('/quotation/nominated', async (req, res) => {
     });
     if (existing) return res.json({ status: 'success', duplicate: true, data: { id: existing.id, refNo: existing.refNo } });
 
-    // Reference number: PAS-style if prefix+initials given and valid, else the quote number
-    let refNo = await nextRefNo(b.prefix, b.initials);
+    // Reference number: PAS-style if a valid prefix is given, else the quote number
+    let refNo = await nextRefNo(b.prefix);
     const refFromQuote = !refNo;
     if (!refNo) refNo = quoteNo;
 

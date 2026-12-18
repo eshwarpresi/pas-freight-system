@@ -1825,7 +1825,7 @@ function extractReferenceCode(refNo) {
 const REFERENCE_GROUPS = {
   RL: ['RLIM', 'RI', 'RLEX', 'RE', 'RLI', 'RLE'],
   PP: ['PPIM', 'PI', 'PPEX', 'PE', 'PPI', 'PPE'],
-  SP: ['SPIM', 'SI', 'SPEX', 'SE', 'SPI', 'SPE'],
+  SP: ['SPIM', 'SI', 'SPEX', 'SE', 'SPI', 'SPE', 'VSI', 'VSE', 'TPI', 'TPE', 'JSI', 'JSE', 'PC'],
   JD: ['JDI', 'JDE'],
 };
 
@@ -2223,23 +2223,17 @@ const setPrefixCounter = async (req, res) => {
 // skip-3-and-7-last-digit rule as always.
 const generateReferenceNumber = async (req, res) => {
   try {
-    const { prefix, initials } = req.body;
+    const { prefix } = req.body;
     if (!prefix || !prefix.trim()) {
       return res.status(400).json({ status: 'error', message: 'Prefix is required' });
     }
-    if (!initials || !initials.trim()) {
-      return res.status(400).json({ status: 'error', message: 'Initials are required' });
-    }
     const code = prefix.trim().toUpperCase();
-    const initialsCode = initials.trim().toUpperCase();
+    // A reference number is the prefix, the year and the number (e.g. TPI262206). Initials are no longer
+    // part of it: an older screen that still sends them is simply ignored.
 
     const prefixExists = await prisma.referencePrefix.findUnique({ where: { code } });
     if (!prefixExists) {
       return res.status(400).json({ status: 'error', message: `Prefix "${code}" doesn't exist yet. Add it first.` });
-    }
-    const initialsExist = await prisma.referenceInitial.findUnique({ where: { code: initialsCode } });
-    if (!initialsExist) {
-      return res.status(400).json({ status: 'error', message: `Initials "${initialsCode}" don't exist yet. Add them first.` });
     }
 
     // Ensure the shared counter row exists before the first-ever generate.
@@ -2264,8 +2258,8 @@ const generateReferenceNumber = async (req, res) => {
     const yearTwoDigit = String(nowIST.getUTCFullYear()).slice(-2);
     const formattedNumber = `${yearTwoDigit}${String(counterValue).padStart(4, '0')}`;
 
-    const refNo = `${code}${formattedNumber}-${initialsCode}`;
-    res.json({ status: 'success', data: { refNo, number: formattedNumber, prefix: code, initials: initialsCode } });
+    const refNo = `${code}${formattedNumber}`;
+    res.json({ status: 'success', data: { refNo, number: formattedNumber, prefix: code } });
   } catch (error) {
     console.error('Error generating reference number:', error);
     res.status(500).json({ status: 'error', message: 'Failed to generate reference number' });

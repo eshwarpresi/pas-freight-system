@@ -14,7 +14,6 @@ import {
 const DRAFT_KEY = 'pas_shipment_draft'
 const QUICK_KEY = 'pas_create_quick'
 const LAST_PREFIX_KEY = 'pas_last_prefix'
-const LAST_INITIALS_KEY = 'pas_last_initials'
 const IMPORT_EXPORT_TYPES = ['Import', 'Export']
 const TRANSPORT_MODES = ['Air', 'Sea FCL', 'Sea LCL', 'Courier']
 const VEHICLE_TYPES = ['10ft', '20ft', '32ft', '40ft']
@@ -477,17 +476,6 @@ export default function CreateShipment() {
     try { return localStorage.getItem('pas_ref_guide_seen') !== 'true' } catch { return false }
   })
 
-  // ─── EMPLOYEE INITIALS (NEW) ───
-  // Same idea as prefixes — a managed list anyone can add/edit/delete.
-  // Picking one tags the generated number, e.g. PIPE2604-GJ.
-  const [initialsList, setInitialsList] = useState([])
-  const [selectedInitials, setSelectedInitials] = useState(() => readLocal(LAST_INITIALS_KEY))
-  const [newInitialInput, setNewInitialInput] = useState('')
-  const [addingInitial, setAddingInitial] = useState(false)
-  const [showManageInitials, setShowManageInitials] = useState(false)
-  const [editingInitialCode, setEditingInitialCode] = useState(null)
-  const [editingInitialValue, setEditingInitialValue] = useState('')
-
   // ✅ CO-HANDLER (NEW) — an optional second employee who should also see
   // this shipment in their own "My Shipments".
   const [employees, setEmployees] = useState([])
@@ -498,71 +486,6 @@ export default function CreateShipment() {
       .then(res => setEmployees(res.data?.data || []))
       .catch(() => {})
   }, [])
-
-  useEffect(() => {
-    api.get('/freight/reference-initials')
-      .then(res => setInitialsList(res.data?.data || []))
-      .catch(() => {})
-  }, [])
-
-  const handleAddInitial = async () => {
-    const code = newInitialInput.trim().toUpperCase()
-    if (!code) return
-    setAddingInitial(true)
-    try {
-      const res = await api.post('/freight/reference-initials', { code })
-      const added = res.data?.data
-      setInitialsList(prev => {
-        if (prev.find(p => p.code === added.code)) return prev
-        return [...prev, added].sort((a, b) => a.code.localeCompare(b.code))
-      })
-      setNewInitialInput('')
-      addToast(`Initials "${added.code}" added`, 'success')
-    } catch (err) {
-      addToast(err.response?.data?.message || 'Failed to add initials', 'error')
-    } finally {
-      setAddingInitial(false)
-    }
-  }
-
-  const handleDeleteInitial = async (code) => {
-    if (!window.confirm(`Delete initials "${code}"?`)) return
-    try {
-      await api.delete(`/freight/reference-initials/${code}`)
-      setInitialsList(prev => prev.filter(p => p.code !== code))
-      if (selectedInitials === code) setSelectedInitials('')
-      addToast(`Initials "${code}" deleted`, 'success')
-    } catch (err) {
-      addToast(err.response?.data?.message || 'Failed to delete initials', 'error')
-    }
-  }
-
-  const startEditInitial = (code) => {
-    setEditingInitialCode(code)
-    setEditingInitialValue(code)
-  }
-
-  const cancelEditInitial = () => {
-    setEditingInitialCode(null)
-    setEditingInitialValue('')
-  }
-
-  const saveEditInitial = async (oldCode) => {
-    const newCode = editingInitialValue.trim().toUpperCase()
-    if (!newCode || newCode === oldCode) { cancelEditInitial(); return }
-    try {
-      const res = await api.put(`/freight/reference-initials/${oldCode}`, { newCode })
-      const updated = res.data?.data
-      setInitialsList(prev =>
-        prev.map(p => (p.code === oldCode ? updated : p)).sort((a, b) => a.code.localeCompare(b.code))
-      )
-      if (selectedInitials === oldCode) setSelectedInitials(updated.code)
-      addToast(`Renamed to "${updated.code}"`, 'success')
-      cancelEditInitial()
-    } catch (err) {
-      addToast(err.response?.data?.message || 'Failed to rename initials', 'error')
-    }
-  }
 
   const dismissFirstTimeGuide = () => {
     setShowFirstTimeGuide(false)
@@ -577,10 +500,9 @@ export default function CreateShipment() {
 
   const handleGenerateRef = async () => {
     if (!selectedPrefix) { addToast('Select a prefix first', 'warning'); return }
-    if (!selectedInitials) { addToast('Select your initials first', 'warning'); return }
     setGeneratingRef(true)
     try {
-      const res = await api.post('/freight/reference-number/generate', { prefix: selectedPrefix, initials: selectedInitials })
+      const res = await api.post('/freight/reference-number/generate', { prefix: selectedPrefix })
       const refNo = res.data?.data?.refNo
       setFormData(prev => ({ ...prev, refNo }))
       addToast(`Generated ${refNo}`, 'success')
@@ -1116,12 +1038,10 @@ export default function CreateShipment() {
 
   const focusRing = 'focus:ring-indigo-500 focus:border-indigo-500'
 
-  // ─── PREFIX / INITIALS PICKER ───
-  // Tap a prefix, tap your initials, press Generate. The last choice is remembered on this browser.
-  const chooseLast = (key, setter) => (code) => { setter(code); writeLocal(key, code); if (code && (key === LAST_PREFIX_KEY ? selectedInitials : selectedPrefix)) dismissFirstTimeGuide() }
-  const pickPrefix = chooseLast(LAST_PREFIX_KEY, setSelectedPrefix)
-  const pickInitials = chooseLast(LAST_INITIALS_KEY, setSelectedInitials)
-  const canGenerate = prefixes.some(p => p.code === selectedPrefix) && initialsList.some(p => p.code === selectedInitials)
+  // ─── PREFIX PICKER ───
+  // Tap a prefix, press Generate. The last choice is remembered on this browser.
+  const pickPrefix = (code) => { setSelectedPrefix(code); writeLocal(LAST_PREFIX_KEY, code); if (code) dismissFirstTimeGuide() }
+  const canGenerate = prefixes.some(p => p.code === selectedPrefix)
 
   const chipClass = (on) => `px-3.5 py-2 rounded-xl text-[13px] font-bold transition-all ${on ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/30' : 'bg-[var(--bg-secondary)] text-[var(--text-secondary)] border border-[var(--border-color)] hover:border-indigo-400'}`
   const manageInput = 'flex-1 min-w-0 px-2.5 py-1.5 border border-[var(--border-color)] bg-[var(--input-bg)] text-[var(--text-primary)] rounded-lg text-xs'
@@ -1162,23 +1082,16 @@ export default function CreateShipment() {
       {showFirstTimeGuide && (
         <div className="flex items-start gap-2 rounded-2xl bg-indigo-50 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/30 px-3.5 py-2.5 text-xs text-indigo-800 dark:text-indigo-200">
           <Info size={15} className="mt-0.5 flex-shrink-0" />
-          <p className="flex-1"><b>How it works:</b> tap a prefix, tap your initials, then press Generate. Your choice is remembered for next time. Don't see yours? Use "Manage" to add it.</p>
+          <p className="flex-1"><b>How it works:</b> tap a prefix, then press Generate. Your choice is remembered for next time. Don't see yours? Use "Manage" to add it.</p>
           <button type="button" onClick={dismissFirstTimeGuide} aria-label="Got it" className="p-0.5"><X size={14} /></button>
         </div>
       )}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4">
         <Field label="Prefix" className="min-w-0">
           <div className="flex flex-wrap gap-2">
             {prefixes.length === 0 && <span className="text-xs text-[var(--text-muted)]">No prefixes yet. Add one with Manage.</span>}
             {prefixes.map(p => <button key={p.code} type="button" aria-pressed={selectedPrefix === p.code} onClick={() => pickPrefix(selectedPrefix === p.code ? '' : p.code)} className={chipClass(selectedPrefix === p.code)}>{p.code}</button>)}
             <button type="button" onClick={() => setShowManagePrefixes(v => !v)} className="px-3 py-2 rounded-xl text-xs font-bold text-indigo-600 dark:text-indigo-300 border border-dashed border-indigo-300 dark:border-indigo-500/40">{showManagePrefixes ? 'Close' : 'Manage'}</button>
-          </div>
-        </Field>
-        <Field label="Your initials" className="min-w-0">
-          <div className="flex flex-wrap gap-2">
-            {initialsList.length === 0 && <span className="text-xs text-[var(--text-muted)]">No initials yet. Add yours with Manage.</span>}
-            {initialsList.map(p => <button key={p.code} type="button" aria-pressed={selectedInitials === p.code} onClick={() => pickInitials(selectedInitials === p.code ? '' : p.code)} className={chipClass(selectedInitials === p.code)}>{p.code}</button>)}
-            <button type="button" onClick={() => setShowManageInitials(v => !v)} className="px-3 py-2 rounded-xl text-xs font-bold text-indigo-600 dark:text-indigo-300 border border-dashed border-indigo-300 dark:border-indigo-500/40">{showManageInitials ? 'Close' : 'Manage'}</button>
           </div>
         </Field>
       </div>
@@ -1187,12 +1100,6 @@ export default function CreateShipment() {
         startEdit: startEditPrefix, cancelEdit: cancelEditPrefix, saveEdit: saveEditPrefix, onDelete: handleDeletePrefix,
         newInput: newPrefixInput, setNewInput: setNewPrefixInput, onAdd: handleAddPrefix, adding: addingPrefix,
         emptyText: 'No prefixes yet. Add one below.', placeholder: 'New prefix, e.g. PIPE',
-      })}
-      {showManageInitials && renderManagePanel({
-        list: initialsList, editing: editingInitialCode, editValue: editingInitialValue, setEditValue: setEditingInitialValue,
-        startEdit: startEditInitial, cancelEdit: cancelEditInitial, saveEdit: saveEditInitial, onDelete: handleDeleteInitial,
-        newInput: newInitialInput, setNewInput: setNewInitialInput, onAdd: handleAddInitial, adding: addingInitial,
-        emptyText: 'No initials yet. Add yours below.', placeholder: 'Your initials, e.g. GJ',
       })}
     </div>
   )
@@ -1252,7 +1159,7 @@ export default function CreateShipment() {
   const referenceCard = !isCHA && (
     <Card id="reference" icon={Hash} tone="bg-indigo-500"
       title={isTransport ? 'Vehicle' : isDORelease ? 'DO reference' : 'Reference'}
-      subtitle={isTransport ? 'Which vehicle, and which day' : isDORelease ? 'Type a DO reference, or use Auto' : isEditMode ? 'You can correct the number here' : 'Pick a prefix and your initials, then generate'}
+      subtitle={isTransport ? 'Which vehicle, and which day' : isDORelease ? 'Type a DO reference, or use Auto' : isEditMode ? 'You can correct the number here' : 'Pick a prefix, then generate'}
       badge={formData.refNo ? <Badge kind="done" /> : (!isTransport && !isDORelease && !isEditMode ? <Badge kind="required" /> : <Badge kind="optional" />)}>
       {!isEditMode && !isTransport && !isDORelease && renderRefPicker()}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1264,7 +1171,7 @@ export default function CreateShipment() {
             </div>
             {!isEditMode && !isTransport && !isDORelease && (
               <button type="button" onClick={() => { handleGenerateRef(); dismissFirstTimeGuide() }} disabled={generatingRef || !canGenerate}
-                title={canGenerate ? 'Create the next reference number' : 'Pick a prefix and your initials first'}
+                title={canGenerate ? 'Create the next reference number' : 'Pick a prefix first'}
                 className="h-11 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap">
                 {generatingRef ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />} Generate
               </button>

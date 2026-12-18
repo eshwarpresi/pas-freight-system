@@ -112,7 +112,7 @@ function buildGroups(isAdmin) {
       id: 'refs', label: 'Reference Groups', items: [
         { path: '/rl', icon: Hash, code: 'RL', sub: 'RLI / RLE', dot: 'amber', label: 'RL (RLI / RLE)' },
         { path: '/pp', icon: Hash, code: 'PP', sub: 'PPI / PPE', dot: 'teal', label: 'PP (PPI / PPE)' },
-        { path: '/sp', icon: Hash, code: 'SP', sub: 'SPI / SPE', dot: 'indigo', label: 'SP (SPI / SPE)' },
+        { path: '/sp', icon: Hash, code: 'SP', sub: 'SPI VSI TPI JSI PC', dot: 'indigo', label: 'SP (SPI / SPE, VSI / VSE, TPI / TPE, JSI / JSE, PC)' },
         { path: '/jd', icon: Hash, code: 'JD', sub: 'JDI / JDE', dot: 'rose', label: 'JD (JDI / JDE)' },
       ],
     },
