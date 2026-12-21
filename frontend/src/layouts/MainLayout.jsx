@@ -5,7 +5,7 @@ import {
   LayoutDashboard, Menu, X, LogOut, ChevronDown, ChevronLeft, ChevronRight, Moon, Sun, Bell, CheckCheck,
   Ship, FileCheck, Truck, ClipboardList, FileText, BarChart3, FileUp, Receipt, Hash, Mail,
   FileSpreadsheet, ExternalLink, Layers, Users, Shield, BarChart2, TrendingUp, BellRing, Plus,
-  RefreshCw, WifiOff, CheckCircle2, Upload, Banknote, Search, Star, CornerDownLeft
+  RefreshCw, WifiOff, CheckCircle2, Upload, Banknote, Search, Star, CornerDownLeft, MessageCircle
 } from 'lucide-react'
 import AdminWelcomeBanner from '../components/AdminWelcomeBanner'
 import api, { onNetworkStatusChange } from '../lib/api'
@@ -97,6 +97,8 @@ function buildGroups(isAdmin) {
         { path: '/team-performance', icon: TrendingUp, label: 'Team Performance' },
         { path: '/reminders', icon: BellRing, label: 'Reminders' },
         ...(isAdmin ? [{ path: '/conversion-report', icon: TrendingUp, label: 'Conversion Report' }] : []),
+
+        ...(isAdmin ? [{ path: '/whatsapp', icon: MessageCircle, label: 'WhatsApp Updates' }] : []),
       ],
     },
     {

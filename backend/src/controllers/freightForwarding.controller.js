@@ -2,6 +2,7 @@ const prisma = require('../utils/prisma');
 const cleanup = require('./enquiryCleanup.controller'); // enquiry clock, clean-up list, reopen, duplicate check, reports
 const { exportShipmentsToExcel, exportShipmentsForClient } = require('../utils/excelExport');
 const { sendStatusEmail, sendEnquiryReceivedEmail, sendFreightConfirmedEmail, sendInvoiceReadyEmail, sendMilestoneEmail } = require('../utils/emailService');
+const { queueWhatsappForShipment, normalizeNumber } = require('../utils/whatsapp');
 
 // ✅ NEW — lightweight in-memory cache for the Dashboard stats endpoint.
 // This is your most frequently-hit endpoint, and its numbers don't need
@@ -333,6 +334,10 @@ async function recomputeCurrentStatus(shipmentId, opts = {}) {
   // "Rates Requested" (agents asked, no quote yet) show that instead.
   if (lastComplete === 'RATES_ADDED' && s.shipmentStage === 'Rates Requested' && !ff.sellingRate) lastComplete = 'RATES_REQUESTED';
   await prisma.shipment.update({ where: { id: shipmentId }, data: { currentStatus: lastComplete } });
+  // Customer WhatsApp update for any stage that has just been reached, whether it was typed in or filled by
+  // an import / the mail update. Old shipments cannot be messaged by accident: the shipment must have a
+  // WhatsApp number with updates switched on, and a stage older than a few days is never sent.
+  if (!s.isArchived) queueWhatsappForShipment(shipmentId, s).catch(() => {});
   // ✅ NEW — after ANY field is saved (Freight, Customs or Invoice tab), check
   // whether the shipment is now fully complete and archive it on the spot.
   // Before, this only ran when an invoice field was saved, so a shipment whose
@@ -845,7 +850,7 @@ async function autoArchiveMatured() {
 // ─── CREATE NEW SHIPMENT ───
 const createShipment = async (req, res) => {
   try {
-    const { refNo, enquiryDate, noOfPackages, consigneeName, shipperName, agent, shipmentType, importExport, hawb, mawb, awbDate, weight, grossWeight, notificationEmail, customerName, vehicleType, noOfContainers, containerType, packageType, deliveryDate, fromLocation, toLocation, terms, portLocation, cbm, commodityName, preAlertsSentDate, doCollectionDate, autoEmailEnabled, coHandlerId } = req.body;
+    const { refNo, enquiryDate, noOfPackages, consigneeName, shipperName, agent, shipmentType, importExport, hawb, mawb, awbDate, weight, grossWeight, notificationEmail, customerName, vehicleType, noOfContainers, containerType, packageType, deliveryDate, fromLocation, toLocation, terms, portLocation, cbm, commodityName, preAlertsSentDate, doCollectionDate, autoEmailEnabled, coHandlerId, whatsappNumber, autoWhatsappEnabled } = req.body;
     if (!refNo) return res.status(400).json({ status: 'error', message: 'Reference Number (refNo) is required' });
     const createdById = req.user?.id || null;
     const createdByName = req.user?.name || req.user?.email || null;
@@ -862,7 +867,7 @@ const createShipment = async (req, res) => {
       refNo, currentStatus: 'ENQUIRY', shipmentType, importExport,
       createdById, createdByName,
       coHandlerId: coHandlerId || null, coHandlerName,
-      freightForwarding: { create: { enquiryDate: enquiryDate ? new Date(enquiryDate) : null, noOfPackages: noOfPackages ? parseInt(noOfPackages) : null, consigneeName, shipperName, agent, hawb: hawb || null, mawb: mawb || null, awbDate: awbDate ? new Date(awbDate) : null, weight: weight ? parseFloat(weight) : null, grossWeight: grossWeight ? parseFloat(grossWeight) : null, notificationEmail: notificationEmail || null, customerName: customerName || null, vehicleType: vehicleType || null, noOfContainers: noOfContainers ? parseInt(noOfContainers) : null, containerType: containerType || null, packageType: packageType || null, deliveryDate: deliveryDate ? new Date(deliveryDate) : null, fromLocation: fromLocation || null, toLocation: toLocation || null, terms: terms || null, portLocation: portLocation || null, cbm: cbm ? parseFloat(cbm) : null, commodityName: commodityName || null, preAlertsSentDate: preAlertsSentDate ? new Date(preAlertsSentDate) : null, autoEmailEnabled: !!autoEmailEnabled } }, 
+      freightForwarding: { create: { enquiryDate: enquiryDate ? new Date(enquiryDate) : null, noOfPackages: noOfPackages ? parseInt(noOfPackages) : null, consigneeName, shipperName, agent, hawb: hawb || null, mawb: mawb || null, awbDate: awbDate ? new Date(awbDate) : null, weight: weight ? parseFloat(weight) : null, grossWeight: grossWeight ? parseFloat(grossWeight) : null, notificationEmail: notificationEmail || null, customerName: customerName || null, vehicleType: vehicleType || null, noOfContainers: noOfContainers ? parseInt(noOfContainers) : null, containerType: containerType || null, packageType: packageType || null, deliveryDate: deliveryDate ? new Date(deliveryDate) : null, fromLocation: fromLocation || null, toLocation: toLocation || null, terms: terms || null, portLocation: portLocation || null, cbm: cbm ? parseFloat(cbm) : null, commodityName: commodityName || null, preAlertsSentDate: preAlertsSentDate ? new Date(preAlertsSentDate) : null, autoEmailEnabled: !!autoEmailEnabled, whatsappNumber: normalizeNumber(whatsappNumber), autoWhatsappEnabled: !!autoWhatsappEnabled && !!normalizeNumber(whatsappNumber) } }, 
       statusHistory: { create: { status: 'ENQUIRY', remarks: `Shipment created | Ref: ${refNo}`, changedBy: createdByName } } 
     };
     // ✅ NEW — DO Collection Date can now be filled in at creation time
@@ -3383,7 +3388,7 @@ const updateTerms = async (req, res) => {
 
 const updateRates = async (req, res) => {
   try { 
-    const { sellingRate, weight, cbm, grossWeight, notificationEmail, enquiryDate, noOfPackages, customerName, vehicleType, noOfContainers, containerType, packageType, deliveryDate, fromLocation, toLocation, transportMode, commodityName, preAlertsSentDate } = req.body; 
+    const { sellingRate, weight, cbm, grossWeight, notificationEmail, enquiryDate, noOfPackages, customerName, vehicleType, noOfContainers, containerType, packageType, deliveryDate, fromLocation, toLocation, transportMode, commodityName, preAlertsSentDate, whatsappNumber, autoWhatsappEnabled } = req.body; 
     const data = {}; const parts = []; 
     // ✅ FIX — parseFloat('') is NaN, and Prisma rejects writing NaN to a
     // Float column, which was silently failing the WHOLE update whenever
@@ -3408,6 +3413,8 @@ const updateRates = async (req, res) => {
     if (transportMode !== undefined) { data.transportMode = transportMode; } 
     if (commodityName !== undefined) { data.commodityName = commodityName || null; } 
     if (preAlertsSentDate !== undefined) { data.preAlertsSentDate = preAlertsSentDate ? new Date(preAlertsSentDate) : null; } 
+    if (whatsappNumber !== undefined) { data.whatsappNumber = normalizeNumber(whatsappNumber); if (!data.whatsappNumber) data.autoWhatsappEnabled = false; } 
+    if (autoWhatsappEnabled !== undefined && data.whatsappNumber !== null) { data.autoWhatsappEnabled = !!autoWhatsappEnabled; } 
     if (Object.keys(data).length > 0) { 
       await prisma.shipment.update({ where: { id: req.params.id }, data: { freightForwarding: { update: data } } }); 
       if (parts.length > 0) await upsertStatusEntry(req.params.id, 'RATES_UPDATED', parts.join(' | '), actorName(req)); 

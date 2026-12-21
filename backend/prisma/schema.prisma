@@ -160,6 +160,8 @@ model FreightForwarding {
   bookingDate     DateTime?
   pickupDate      DateTime? // sits between Booking and Schedule in the workflow
   autoEmailEnabled Boolean  @default(false) // ✅ NEW — set once at creation; decides whether all 3 milestone emails fire for this shipment
+  whatsappNumber   String?  // customer's WhatsApp number, digits only with country code (e.g. 919845012345)
+  autoWhatsappEnabled Boolean @default(false) // when true, each stage change queues a WhatsApp update for this number
   
   etd             DateTime?
   eta             DateTime?
@@ -398,6 +400,42 @@ model PartyName {
   @@index([type])
 }
 
+
+// ==========================================
+// WHATSAPP QUEUE (NEW)
+// One row per shipment stage that should be sent to the customer. Rows start as PENDING_APPROVAL
+// (or APPROVED when WHATSAPP_AUTO_APPROVE=true); the sender program on the office PC picks up
+// APPROVED rows and marks them SENT or FAILED. Deliberately NOT a relation to Shipment, so it can
+// never block deleting or archiving a shipment.
+// ==========================================
+model WhatsappMessage {
+  id           String    @id @default(uuid())
+  shipmentId   String
+  refNo        String
+  event        String    // NOMINATED, BOOKED, PICKED_UP, PRE_ALERTS, BOE_FILED, SB_FILED, CUSTOMS_CLEARED, LEO_DONE, HANDED_OVER, DELIVERED, INVOICE_SENT
+  toNumber     String
+  customerName String?
+  body         String
+  senderSlot   Int       // which SIM sends it; the same customer always gets the same one
+  status       String    @default("PENDING_APPROVAL") // PENDING_APPROVAL, APPROVED, SENDING, SENT, FAILED, SKIPPED
+  attempts     Int       @default(0)
+  error        String?
+  createdAt    DateTime  @default(now())
+  approvedAt   DateTime?
+  approvedBy   String?
+  claimedAt    DateTime?
+  sentAt       DateTime?
+
+  @@unique([shipmentId, event]) // each stage is queued once per shipment, ever
+  @@index([status, senderSlot, createdAt])
+  @@index([toNumber])
+}
+
+// A customer who replied STOP. Nothing is queued for these numbers.
+model WhatsappOptOut {
+  number    String   @id
+  createdAt DateTime @default(now())
+}
 
 // ==========================================
 // REMINDER LOG (NEW)

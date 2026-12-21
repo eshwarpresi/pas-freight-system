@@ -8,7 +8,7 @@ import {
   ArrowLeft, Package, Ship, FileCheck, Receipt, CheckCircle2, Clock, Truck, Plane, FileText,
   ClipboardCheck, ClipboardList, Banknote, Send, MapPin, Barcode, Calendar, User, DollarSign,
   Anchor, Check, Printer, Pencil, MapPinned, FileSignature, ArrowUpDown, Scale, Mail, Loader2,
-  ChevronDown, Box, Zap, Users2, AlertCircle, RotateCcw
+  ChevronDown, Box, Zap, Users2, AlertCircle, RotateCcw, MessageCircle
 } from 'lucide-react'
 
 const STAGE_OPTIONS = ['Enquiry', 'Rates Requested', 'Quoted', 'Nomination', 'Draft', 'Pre-alerts', 'Checklist', 'BOE', 'OOC', 'POD', 'Invoice', 'Cancelled']
@@ -1312,6 +1312,7 @@ export default function ShipmentDetail() {
             <PartyField label="Shipper Name" value={ff.shipperName} type="SHIPPER" onSave={v => saveField({ section: 'shipper', data: { shipperName: v } })} />
           </div></Section>
           <Section title="Notification Settings" icon={Mail}><Field label="Notification Email" value={ff.notificationEmail} onSave={v => saveField({ section: 'notificationemail', data: { notificationEmail: v } })} type="email" placeholder="email@example.com" /></Section>
+          <WhatsappSettings ff={ff} onSave={data => saveField({ section: 'rates', data })} />
           {!isStandardFreight && <Section wide title="Route Details" icon={MapPinned}><div className="grid grid-cols-1 sm:grid-cols-2 gap-3"><ComboField label="From (Origin)" value={ff.fromLocation} options={COUNTRY_PORTS} onSave={v => saveField({ section: 'fromlocation', data: { fromLocation: v } })} placeholder="Custom country/port..." /><ComboField label="To (Destination)" value={ff.toLocation} options={INDIA_PORTS} onSave={v => saveField({ section: 'tolocation', data: { toLocation: v } })} placeholder="Custom city/port..." /><ComboField label="Terms" value={ff.terms} options={TERMS_OPTIONS} onSave={v => saveField({ section: 'terms', data: { terms: v } })} placeholder="Custom terms..." /><ComboField label="Port Location" value={ff.portLocation} options={PORT_LOCATIONS} onSave={v => saveField({ section: 'portlocation', data: { portLocation: v } })} placeholder="Custom port code..." /></div></Section>}
           <Section wide={!isStandardFreight} title="Weight Details" icon={Scale}><div className={`grid grid-cols-1 ${isStandardFreight ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-3`}><Field label="Gross Weight (kg)" value={ff.grossWeight} onSave={v => saveField({ section: 'rates', data: { grossWeight: v } })} type="number" /><Field label="Chargeable Weight (kg)" value={ff.weight} onSave={v => saveField({ section: 'rates', data: { weight: v } })} type="number" />{!isStandardFreight && <Field label="CBM" value={ff.cbm} onSave={v => saveField({ section: 'cbm', data: { cbm: v } })} type="number" />}</div></Section>
           <Section title="Nomination" icon={Calendar}><Field label="Nomination Date" value={Fmt(ff.nominationDate)} onSave={v => saveField({ section: 'nomination', data: { nominationDate: v } })} type="date" /></Section>
@@ -1338,6 +1339,7 @@ export default function ShipmentDetail() {
           <Section title="Notification Settings" icon={Mail}>
             <Field label="Notification Email" value={ff.notificationEmail} onSave={v => saveField({ section: 'rates', data: { notificationEmail: v } })} type="email" placeholder="email@example.com" />
           </Section>
+          <WhatsappSettings ff={ff} onSave={data => saveField({ section: 'rates', data })} />
         </div>}
 
         {/* TRANSPORT TAB */}
@@ -1362,6 +1364,7 @@ export default function ShipmentDetail() {
           <Section title="Notification Settings" icon={Mail}>
             <Field label="Notification Email" value={ff.notificationEmail} onSave={v => saveField({ section: 'rates', data: { notificationEmail: v } })} type="email" placeholder="email@example.com" />
           </Section>
+          <WhatsappSettings ff={ff} onSave={data => saveField({ section: 'rates', data })} />
         </div>}
 
         {/* CUSTOMS TAB */}
@@ -1440,6 +1443,47 @@ function RouteArc({ from, to, etd, eta, mode, percent, stamp }) {
       </div>
       {end('Destination', to, eta, 'ETA', true)}
     </div>
+  )
+}
+
+// Customer WhatsApp updates for this shipment: the number, and a switch that decides whether a message is
+// prepared at each stage. Messages are never sent straight away; an admin approves them on the WhatsApp page.
+function WhatsappSettings({ ff, onSave }) {
+  const { addToast } = useToast()
+  const [busy, setBusy] = useState(false)
+  const hasNumber = !!ff.whatsappNumber
+  const on = !!ff.autoWhatsappEnabled && hasNumber
+
+  const saveNumber = (text) => {
+    const digits = String(text || '').replace(/\D/g, '')
+    if (digits && (digits.length < 10 || digits.length > 15)) {
+      addToast('Enter a valid WhatsApp number, 10 digits for India', 'warning')
+      return Promise.reject(new Error('invalid number'))
+    }
+    return onSave({ whatsappNumber: text })
+  }
+
+  const toggle = async () => {
+    setBusy(true)
+    try { await onSave({ autoWhatsappEnabled: !on }) } catch {} finally { setBusy(false) }
+  }
+
+  return (
+    <Section title="WhatsApp Updates" icon={MessageCircle}>
+      <div className="space-y-3">
+        <Field label="Customer WhatsApp Number" value={ff.whatsappNumber} onSave={saveNumber} placeholder="e.g. 98450 12345" />
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-[var(--text-primary)]">Send status updates</p>
+            <p className="text-xs text-[var(--text-secondary)] mt-0.5">{hasNumber ? 'A message is prepared at each stage and waits for approval.' : 'Save a number first.'}</p>
+          </div>
+          <button type="button" role="switch" aria-checked={on} aria-label="Send WhatsApp status updates" disabled={!hasNumber || busy} onClick={toggle}
+            className={`relative w-11 h-6 rounded-full flex-shrink-0 transition-colors disabled:opacity-50 ${on ? 'bg-[var(--route)]' : 'bg-[var(--input-border)]'}`}>
+            <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${on ? 'translate-x-5' : ''}`} />
+          </button>
+        </div>
+      </div>
+    </Section>
   )
 }
 

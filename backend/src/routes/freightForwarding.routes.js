@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const freightController = require('../controllers/freightForwarding.controller');
+const whatsappController = require('../controllers/whatsapp.controller');
 
 // ─── CREATE ───
 router.post('/shipments', freightController.createShipment);
@@ -90,6 +91,13 @@ router.get('/shipments/locate', freightController.locateShipments); // ✅ NEW �
 router.get('/backlog', freightController.getBacklog);
 router.post('/backlog/import', freightController.importBacklog);
 router.get('/my-work', freightController.getMyWork); // ✅ NEW — shipments waiting on my team, with what is missing
+
+// ─── WHATSAPP QUEUE (NEW, ADMIN ONLY) — review and approve the customer updates ───
+router.get('/whatsapp/messages', whatsappController.listMessages);
+router.post('/whatsapp/messages/approve', whatsappController.approveMessages);
+router.post('/whatsapp/messages/skip', whatsappController.skipMessages);
+router.post('/whatsapp/messages/retry', whatsappController.retryMessages);
+router.put('/whatsapp/messages/:id', whatsappController.editMessage);
 
 // ─── GET SINGLE SHIPMENT ───
 router.get('/shipments/:id', freightController.getShipmentById);

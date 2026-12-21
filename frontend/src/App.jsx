@@ -22,6 +22,8 @@ const DailyReport = lazy(() => import('./pages/DailyReport'))
 const Reminders = lazy(() => import('./pages/Reminders'))
 const EnquiryCleanup = lazy(() => import('./pages/EnquiryCleanup'))
 const BacklogCleanup = lazy(() => import('./pages/BacklogCleanup'))
+
+const WhatsAppQueue = lazy(() => import('./pages/WhatsAppQueue'))
 const ConversionReport = lazy(() => import('./pages/ConversionReport'))
 const TeamPerformance = lazy(() => import('./pages/TeamPerformance'))
 const ShipmentDetail = lazy(() => import('./pages/ShipmentDetail'))
@@ -228,6 +230,8 @@ function App() {
                 <Route path="reminders" element={<Reminders />} />
                 <Route path="enquiry-cleanup" element={<EnquiryCleanup />} />
                 <Route path="backlog" element={<BacklogCleanup />} />
+
+                <Route path="whatsapp" element={<WhatsAppQueue />} />
                 <Route path="conversion-report" element={<ConversionReport />} />
 
                 <Route path="freight" element={<FreightDashboard />} />
