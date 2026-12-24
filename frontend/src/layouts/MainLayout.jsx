@@ -5,9 +5,10 @@ import {
   LayoutDashboard, Menu, X, LogOut, ChevronDown, ChevronLeft, ChevronRight, Moon, Sun, Bell, CheckCheck,
   Ship, FileCheck, Truck, ClipboardList, FileText, BarChart3, FileUp, Receipt, Hash, Mail,
   FileSpreadsheet, ExternalLink, Layers, Users, Shield, BarChart2, TrendingUp, BellRing, Plus,
-  RefreshCw, WifiOff, CheckCircle2, Upload, Banknote, Search, Star, CornerDownLeft, MessageCircle
+  RefreshCw, WifiOff, CheckCircle2, Upload, Banknote, Search, Star, CornerDownLeft, MessageCircle, Snowflake
 } from 'lucide-react'
 import AdminWelcomeBanner from '../components/AdminWelcomeBanner'
+import SnowEffect, { snowSwirl, prefersReducedMotion } from '../components/SnowEffect'
 import api, { onNetworkStatusChange } from '../lib/api'
 import { useSocket } from '../App'
 import { useToast } from '../components/Toast'
@@ -15,6 +16,7 @@ import { useToast } from '../components/Toast'
 const GROUPS_KEY = 'pas_nav_groups'
 const COLLAPSED_KEY = 'pas_sidebar_collapsed'
 const DARK_KEY = 'pas_dark_mode'
+const SNOW_KEY = 'pas_snow'
 const PINS_KEY = 'pas_nav_pins'
 const DEFAULT_PINS = ['/', '/enquiry-cleanup']
 const DEFAULT_GROUPS = { overview: true, team: true, modules: true, refs: true, more: false, tools: true }
@@ -193,6 +195,7 @@ export default function MainLayout({ user }) {
   const [notifications, setNotifications] = useState([])
   const [darkMode, setDarkMode] = useState(() => readStored(DARK_KEY, 'false') === 'true')
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readStored(COLLAPSED_KEY, 'false') === 'true')
+  const [snowOn, setSnowOn] = useState(() => readStored(SNOW_KEY, 'true') !== 'false')
   const [openGroups, setOpenGroups] = useState(readGroups)
   const [keyboardUp, setKeyboardUp] = useState(false)
   const [pins, setPins] = useState(readPins)
@@ -211,6 +214,7 @@ export default function MainLayout({ user }) {
   const userInitial = displayName.charAt(0).toUpperCase()
 
   useEffect(() => { writeStored(COLLAPSED_KEY, sidebarCollapsed) }, [sidebarCollapsed])
+  useEffect(() => { writeStored(SNOW_KEY, snowOn) }, [snowOn])
   useEffect(() => { writeStored(GROUPS_KEY, JSON.stringify(openGroups)) }, [openGroups])
   useEffect(() => { writeStored(PINS_KEY, JSON.stringify(pins)) }, [pins])
 
@@ -488,7 +492,7 @@ export default function MainLayout({ user }) {
     })
 
     const actions = [
-      { key: 'act-new', kind: 'action', label: 'New shipment', sub: 'Start a new enquiry', icon: Plus, run: () => navigate('/create') },
+      { key: 'act-new', kind: 'action', label: 'New shipment', sub: 'Start a new enquiry', icon: Plus, run: () => { snowSwirl(); navigate('/create') } },
       { key: 'act-dark', kind: 'action', label: darkMode ? 'Switch to light mode' : 'Switch to dark mode', sub: 'Appearance', icon: darkMode ? Sun : Moon, run: () => setDarkMode(v => !v) },
     ].filter(a => matches(`${a.label} ${a.sub}`))
 
@@ -676,6 +680,7 @@ export default function MainLayout({ user }) {
 
   return (
     <div className="min-h-screen bg-[var(--bg-secondary)]">
+      <SnowEffect enabled={snowOn} />
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[80] focus:px-3 focus:py-2 focus:rounded-lg focus:bg-[var(--bg-primary)] focus:text-[var(--text-primary)] focus:shadow-lg">
         Skip to content
       </a>
@@ -713,7 +718,7 @@ export default function MainLayout({ user }) {
             <span className={`flex-1 text-left truncate ${hideInRail}`}>Jump to a page or shipment</span>
             <kbd className={`text-[10.5px] font-bold rounded-md bg-[#F0F2FB] text-[#4B5280] dark:bg-white/10 dark:text-indigo-100/80 px-1.5 py-0.5 hidden lg:block ${hideInRail}`}>Ctrl K</kbd>
           </button>
-          <Link to="/create" onClick={closeSidebar}
+          <Link to="/create" onClick={() => { closeSidebar(); snowSwirl() }}
             className="lg:hidden mt-2 flex items-center justify-center gap-2 h-11 rounded-xl bg-orange-500 text-white text-sm font-bold shadow-lg shadow-orange-500/30">
             <Plus size={18} strokeWidth={2.5} /> New Shipment
           </Link>
@@ -831,11 +836,17 @@ export default function MainLayout({ user }) {
                 <Search size={19} />
               </button>
               {bell}
+              {!prefersReducedMotion() && (
+                <button onClick={() => setSnowOn(v => !v)} aria-pressed={snowOn} aria-label={snowOn ? 'Turn the snow off' : 'Turn the snow on'} title={snowOn ? 'Snow on' : 'Snow off'}
+                  className={`hidden lg:flex w-10 h-10 items-center justify-center rounded-lg hover:bg-[var(--hover-bg)] ${snowOn ? 'text-sky-500' : 'text-[var(--text-muted)]'}`}>
+                  <Snowflake size={18} />
+                </button>
+              )}
               <button onClick={() => setDarkMode(v => !v)} aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'} title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
                 className="hidden lg:flex w-10 h-10 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--hover-bg)]">
                 {darkMode ? <Sun size={18} className="text-amber-400" /> : <Moon size={18} />}
               </button>
-              <Link to="/create" className="hidden lg:flex items-center gap-1.5 ml-2 h-10 px-4 rounded-xl bg-[var(--accent)] text-[var(--on-accent)] text-sm font-bold hover:bg-[var(--accent-hover)] shadow-md shadow-orange-500/25">
+              <Link to="/create" onClick={snowSwirl} className="hidden lg:flex items-center gap-1.5 ml-2 h-10 px-4 rounded-xl bg-[var(--accent)] text-[var(--on-accent)] text-sm font-bold hover:bg-[var(--accent-hover)] shadow-md shadow-orange-500/25">
                 <Plus size={16} strokeWidth={2.75} /> New shipment
               </Link>
               <div className="relative hidden lg:block ml-1" ref={userRef}>
@@ -945,7 +956,7 @@ export default function MainLayout({ user }) {
           const active = !tab.primary && pathMatches(pathname, tab.path)
           if (tab.primary) {
             return (
-              <Link key={tab.path} to={tab.path} aria-label={tab.label} className="flex-1 flex items-center justify-center">
+              <Link key={tab.path} to={tab.path} onClick={snowSwirl} aria-label={tab.label} className="flex-1 flex items-center justify-center">
                 <span className="w-12 h-12 -mt-5 rounded-full bg-[var(--accent)] text-[var(--on-accent)] flex items-center justify-center shadow-lg shadow-orange-500/30 ring-4 ring-[var(--bg-primary)]">
                   <Icon size={24} strokeWidth={2.5} />
                 </span>

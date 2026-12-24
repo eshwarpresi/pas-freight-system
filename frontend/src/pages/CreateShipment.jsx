@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import api from '../lib/api'
 import { useToast } from '../components/Toast'
 import { useSocket } from '../App'
+import { snowSwirl } from '../components/SnowEffect'
 import { 
   ArrowLeft, Hash, Calendar, Box, User, Anchor, 
   Ship, Sparkles, Loader2, Building2, Globe, AlertCircle,
@@ -1007,6 +1008,7 @@ export default function CreateShipment() {
   }, [loading, created, dupAsk])
 
   const clearDraft = () => {
+    snowSwirl()
     localStorage.removeItem(DRAFT_KEY)
     setFormData(blankForm())
     setErrors({}); setTouched({})
@@ -1016,6 +1018,7 @@ export default function CreateShipment() {
 
   // Starts the next shipment for the same customer: details stay, job-specific fields are cleared.
   const startAnother = () => {
+    snowSwirl()
     setFormData(prev => keepForNext(prev))
     setErrors({}); setTouched({})
     setCreated(null)
