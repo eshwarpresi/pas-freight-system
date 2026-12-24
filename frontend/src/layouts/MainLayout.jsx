@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import AdminWelcomeBanner from '../components/AdminWelcomeBanner'
 import SnowEffect, { snowSwirl, prefersReducedMotion } from '../components/SnowEffect'
+import SantaFlight from '../components/SantaFlight'
 import api, { onNetworkStatusChange } from '../lib/api'
 import { useSocket } from '../App'
 import { useToast } from '../components/Toast'
@@ -681,6 +682,7 @@ export default function MainLayout({ user }) {
   return (
     <div className="min-h-screen bg-[var(--bg-secondary)]">
       <SnowEffect enabled={snowOn} />
+      <SantaFlight enabled={snowOn} />
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[80] focus:px-3 focus:py-2 focus:rounded-lg focus:bg-[var(--bg-primary)] focus:text-[var(--text-primary)] focus:shadow-lg">
         Skip to content
       </a>
@@ -837,7 +839,7 @@ export default function MainLayout({ user }) {
               </button>
               {bell}
               {!prefersReducedMotion() && (
-                <button onClick={() => setSnowOn(v => !v)} aria-pressed={snowOn} aria-label={snowOn ? 'Turn the snow off' : 'Turn the snow on'} title={snowOn ? 'Snow on' : 'Snow off'}
+                <button onClick={() => setSnowOn(v => !v)} aria-pressed={snowOn} aria-label={snowOn ? 'Turn the snow and Santa off' : 'Turn the snow and Santa on'} title={snowOn ? 'Snow and Santa on' : 'Snow and Santa off'}
                   className={`hidden lg:flex w-10 h-10 items-center justify-center rounded-lg hover:bg-[var(--hover-bg)] ${snowOn ? 'text-sky-500' : 'text-[var(--text-muted)]'}`}>
                   <Snowflake size={18} />
                 </button>
