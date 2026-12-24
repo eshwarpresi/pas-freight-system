@@ -877,7 +877,7 @@ export default function MainLayout({ user }) {
           </header>
         </div>
 
-        <main id="main" className="px-4 pt-4 sm:px-6 lg:px-8 lg:pt-6 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-8 w-full">
+        <main id="main" className={`px-4 pt-4 sm:px-6 lg:px-8 lg:pt-6 pb-[calc(6rem+env(safe-area-inset-bottom))] ${snowOn ? 'lg:pb-24' : 'lg:pb-8'} w-full`}>
           {isAdmin && <AdminWelcomeBanner user={user} />}
           <Outlet />
         </main>
