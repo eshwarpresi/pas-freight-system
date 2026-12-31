@@ -426,15 +426,47 @@ model WhatsappMessage {
   claimedAt    DateTime?
   sentAt       DateTime?
 
+  // Meta WhatsApp Cloud API (NEW — all optional, so old rows are untouched)
+  vars          Json?     // the 9 values filled into the approved template, exactly as they were sent
+  waMessageId   String?   // Meta's id for the message, used to match delivery reports
+  deliveryState String?   // sent, delivered, read, failed (as reported by Meta)
+  deliveredAt   DateTime?
+  readAt        DateTime?
+
   @@unique([shipmentId, event]) // each stage is queued once per shipment, ever
   @@index([status, senderSlot, createdAt])
   @@index([toNumber])
+  @@index([waMessageId])
 }
 
 // A customer who replied STOP. Nothing is queued for these numbers.
 model WhatsappOptOut {
   number    String   @id
   createdAt DateTime @default(now())
+}
+
+// Phone and email of each team, shown at the bottom of every customer message
+// (the right team for the stage). One row per team: FF, CHA or ACCOUNTS.
+model WhatsappTeamContact {
+  team      String   @id // FF, CHA, ACCOUNTS
+  phone     String?
+  email     String?
+  updatedBy String?
+  updatedAt DateTime @updatedAt
+}
+
+// Test messages sent from the WhatsApp page (kept so a delivery report can be matched).
+model WhatsappTestSend {
+  id            String    @id @default(uuid())
+  toNumber      String
+  waMessageId   String?
+  deliveryState String?
+  error         String?
+  sentBy        String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([waMessageId])
 }
 
 // ==========================================
@@ -457,4 +489,4 @@ model ReminderLog {
   @@index([shipmentId, step, rung])
   @@index([step, createdAt])
   @@index([rung])
-}
+}

@@ -1,13 +1,12 @@
 // backend/src/controllers/whatsapp.controller.js
-// Two groups of handlers:
-//   Admin (signed-in staff)  : list the queue, approve, edit, skip, retry
-//   Sender (the office PC)   : fetch the next approved message, report the result, record a STOP reply
+// Admin (signed-in staff): list the queue, approve, skip, retry, team contacts, test message.
+// Meta webhook: delivery reports and STOP replies (no login; checked by the verify word / signature).
 const prisma = require('../utils/prisma');
-const { normalizeNumber } = require('../utils/whatsapp');
+const { normalizeNumber, getMode, getTeamContacts, buildVars, renderBody, TEAMS, TEMPLATE_NAME } = require('../utils/whatsapp');
+const cloud = require('../services/whatsappCloud.service');
 
 const actor = (req) => (req.user && (req.user.name || req.user.email)) || 'admin';
 const ids = (v) => (Array.isArray(v) ? v.map((x) => String(x)).filter(Boolean) : []);
-const MAX_TRIES = 3;
 
 // Approving what goes to customers is an admin job.
 async function adminOnly(req, res) {
@@ -17,7 +16,7 @@ async function adminOnly(req, res) {
   return false;
 }
 
-// ─── ADMIN ───
+// ─── ADMIN: the queue ───
 
 // GET /whatsapp/messages?status=PENDING_APPROVAL
 const listMessages = async (req, res) => {
@@ -51,10 +50,16 @@ const approveMessages = async (req, res) => {
   }
 };
 
-// PUT /whatsapp/messages/:id   body: { body }   (only before it is picked up)
+// PUT /whatsapp/messages/:id   body: { body }
+// Customer messages now go out through a template Meta has approved, so the words are fixed: only the
+// values change, and they come from the shipment. A message that cannot be sent as it is gets skipped.
 const editMessage = async (req, res) => {
   try {
     if (!(await adminOnly(req, res))) return;
+    const row = await prisma.whatsappMessage.findUnique({ where: { id: req.params.id }, select: { vars: true } });
+    if (row && row.vars) {
+      return res.status(409).json({ status: 'error', message: 'This message uses the approved WhatsApp template, so its text cannot be edited. Correct the shipment details, or skip this message.' });
+    }
     const text = String((req.body && req.body.body) || '').trim();
     if (!text) return res.status(400).json({ status: 'error', message: 'Message cannot be empty' });
     if (text.length > 1000) return res.status(400).json({ status: 'error', message: 'Message is too long' });
@@ -97,77 +102,131 @@ const retryMessages = async (req, res) => {
   }
 };
 
-// ─── SENDER (office PC) ───
+// ─── ADMIN: status, team contacts, test message ───
 
-// Sends only between WHATSAPP_SEND_FROM and WHATSAPP_SEND_TO (India time, default 9 to 19), Monday to Saturday.
-function insideSendingHours(now = new Date()) {
-  const from = parseInt(process.env.WHATSAPP_SEND_FROM, 10);
-  const to = parseInt(process.env.WHATSAPP_SEND_TO, 10);
-  const ist = new Date(now.getTime() + 330 * 60000);
-  if (ist.getUTCDay() === 0) return false;
-  const hour = ist.getUTCHours();
-  return hour >= (Number.isFinite(from) ? from : 9) && hour < (Number.isFinite(to) ? to : 19);
-}
-
-// GET /whatsapp/sender/next?slot=2   -> the oldest approved message for that SIM, or nothing
-const nextForSender = async (req, res) => {
+// GET /whatsapp/status
+const getStatus = async (req, res) => {
   try {
-    const slot = parseInt(req.query.slot, 10);
-    if (!Number.isFinite(slot) || slot < 1) return res.status(400).json({ status: 'error', message: 'slot is required' });
-    if (!insideSendingHours()) return res.json({ status: 'success', data: null, reason: 'outside sending hours' });
-
-    // a message the sender picked up but never reported on (PC switched off) goes back in the line
-    await prisma.whatsappMessage.updateMany({
-      where: { status: 'SENDING', claimedAt: { lt: new Date(Date.now() - 10 * 60000) } },
-      data: { status: 'APPROVED' },
+    if (!(await adminOnly(req, res))) return;
+    res.json({
+      status: 'success',
+      data: {
+        mode: getMode(),
+        configured: cloud.isConfigured(),
+        template: TEMPLATE_NAME,
+        sendingNow: cloud.insideSendingHours(),
+      },
     });
-
-    for (let tries = 0; tries < 3; tries++) {
-      const next = await prisma.whatsappMessage.findFirst({ where: { status: 'APPROVED', senderSlot: slot }, orderBy: { createdAt: 'asc' } });
-      if (!next) return res.json({ status: 'success', data: null });
-      const claimed = await prisma.whatsappMessage.updateMany({ where: { id: next.id, status: 'APPROVED' }, data: { status: 'SENDING', claimedAt: new Date(), attempts: { increment: 1 } } });
-      if (claimed.count === 1) return res.json({ status: 'success', data: { id: next.id, to: next.toNumber, body: next.body, refNo: next.refNo } });
-    }
-    res.json({ status: 'success', data: null });
   } catch (err) {
-    console.error('nextForSender failed:', err);
-    res.status(500).json({ status: 'error', message: 'Failed' });
+    console.error('getStatus failed:', err);
+    res.status(500).json({ status: 'error', message: 'Failed to load the WhatsApp status' });
   }
 };
 
-// POST /whatsapp/sender/:id/result   body: { ok: true } or { ok: false, error: "..." }
-const reportResult = async (req, res) => {
+// GET /whatsapp/contacts
+const getContacts = async (req, res) => {
   try {
-    const row = await prisma.whatsappMessage.findUnique({ where: { id: req.params.id } });
-    if (!row) return res.status(404).json({ status: 'error', message: 'Message not found' });
-    if (req.body && req.body.ok === true) {
-      await prisma.whatsappMessage.update({ where: { id: row.id }, data: { status: 'SENT', sentAt: new Date(), error: null } });
-    } else {
-      const error = String((req.body && req.body.error) || 'Send failed').slice(0, 300);
-      await prisma.whatsappMessage.update({ where: { id: row.id }, data: { status: row.attempts >= MAX_TRIES ? 'FAILED' : 'APPROVED', error } });
-    }
-    res.json({ status: 'success' });
+    if (!(await adminOnly(req, res))) return;
+    res.json({ status: 'success', data: await getTeamContacts() });
   } catch (err) {
-    console.error('reportResult failed:', err);
-    res.status(500).json({ status: 'error', message: 'Failed' });
+    console.error('getContacts failed:', err);
+    res.status(500).json({ status: 'error', message: 'Failed to load the team contacts' });
   }
 };
 
-// POST /whatsapp/sender/optout   body: { number }   a customer replied STOP
-const optOut = async (req, res) => {
+// PUT /whatsapp/contacts   body: { FF: { phone, email }, CHA: { ... }, ACCOUNTS: { ... } }
+const saveContacts = async (req, res) => {
   try {
+    if (!(await adminOnly(req, res))) return;
+    const body = req.body || {};
+    const next = {};
+    for (const team of TEAMS) {
+      const c = body[team] || {};
+      const phone = String(c.phone || '').trim();
+      const email = String(c.email || '').trim().toLowerCase();
+      if (phone && !/^[0-9+()\-\s/]{6,40}$/.test(phone)) return res.status(400).json({ status: 'error', message: `The ${team} phone number does not look right` });
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ status: 'error', message: `The ${team} email does not look right` });
+      next[team] = { phone: phone || null, email: email || null };
+    }
+    for (const team of TEAMS) {
+      await prisma.whatsappTeamContact.upsert({
+        where: { team },
+        update: { ...next[team], updatedBy: actor(req) },
+        create: { team, ...next[team], updatedBy: actor(req) },
+      });
+    }
+    res.json({ status: 'success', data: await getTeamContacts() });
+  } catch (err) {
+    console.error('saveContacts failed:', err);
+    res.status(500).json({ status: 'error', message: 'Failed to save the team contacts' });
+  }
+};
+
+// POST /whatsapp/test   body: { number, name }
+// Sends the approved template once, with sample shipment details, to the number typed in.
+const sendTest = async (req, res) => {
+  try {
+    if (!(await adminOnly(req, res))) return;
+    if (getMode() === 'off') return res.status(409).json({ status: 'error', message: 'WhatsApp is switched off. Set WHATSAPP_MODE to test in Render first.' });
+    if (!cloud.isConfigured()) return res.status(409).json({ status: 'error', message: 'WhatsApp is not connected yet: the token or phone number ID is missing in Render.' });
+
     const number = normalizeNumber(req.body && req.body.number);
-    if (!number) return res.status(400).json({ status: 'error', message: 'A valid number is required' });
-    await prisma.whatsappOptOut.upsert({ where: { number }, update: {}, create: { number } });
-    const out = await prisma.whatsappMessage.updateMany({
-      where: { toNumber: number, status: { in: ['PENDING_APPROVAL', 'APPROVED'] } },
-      data: { status: 'SKIPPED', error: 'Customer opted out' },
+    if (!number) return res.status(400).json({ status: 'error', message: 'Please type a valid WhatsApp number' });
+
+    const lastHour = await prisma.whatsappTestSend.count({ where: { createdAt: { gte: new Date(Date.now() - 3600000) } } });
+    if (lastHour >= 20) return res.status(429).json({ status: 'error', message: 'Too many test messages in the last hour. Please try again later.' });
+
+    const name = String((req.body && req.body.name) || '').trim().slice(0, 60) || 'Sir';
+    const contacts = await getTeamContacts();
+    const vars = buildVars('PRE_ALERTS', {
+      name, refNo: 'TEST-0001', mode: 'Air', isImport: true, contacts,
+      from: 'Shenzhen', to: 'Bengaluru', awb: '618-00000000', packages: 19, weight: 189, location: 'Hong Kong', at: new Date(),
     });
-    res.json({ status: 'success', data: { cancelled: out.count } });
+
+    const out = await cloud.sendTemplate(number, vars);
+    const row = await prisma.whatsappTestSend.create({
+      data: { toNumber: number, waMessageId: out.ok ? out.id : null, deliveryState: out.ok ? 'sent' : 'failed', error: out.ok ? null : out.error, sentBy: actor(req) },
+    });
+    if (!out.ok) return res.status(502).json({ status: 'error', message: `WhatsApp did not accept the message: ${out.error}` });
+    res.json({ status: 'success', data: { id: row.id, preview: renderBody(vars) } });
   } catch (err) {
-    console.error('optOut failed:', err);
-    res.status(500).json({ status: 'error', message: 'Failed' });
+    console.error('sendTest failed:', err);
+    res.status(500).json({ status: 'error', message: 'Failed to send the test message' });
   }
 };
 
-module.exports = { listMessages, approveMessages, editMessage, skipMessages, retryMessages, nextForSender, reportResult, optOut, insideSendingHours };
+// GET /whatsapp/test/recent
+const recentTests = async (req, res) => {
+  try {
+    if (!(await adminOnly(req, res))) return;
+    const rows = await prisma.whatsappTestSend.findMany({ orderBy: { createdAt: 'desc' }, take: 5 });
+    res.json({ status: 'success', data: rows });
+  } catch (err) {
+    console.error('recentTests failed:', err);
+    res.status(500).json({ status: 'error', message: 'Failed to load the test messages' });
+  }
+};
+
+// ─── META WEBHOOK (public; no login) ───
+
+// GET /whatsapp/webhook   Meta calls this once, when the webhook is added, to check the verify word.
+const verifyWebhook = (req, res) => {
+  const expected = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || '';
+  if (expected && req.query['hub.mode'] === 'subscribe' && req.query['hub.verify_token'] === expected) {
+    return res.status(200).send(String(req.query['hub.challenge'] || ''));
+  }
+  res.sendStatus(403);
+};
+
+// POST /whatsapp/webhook   delivery reports and customer replies
+const receiveWebhook = (req, res) => {
+  if (!cloud.signatureOk(req)) return res.sendStatus(401);
+  res.sendStatus(200); // answer Meta straight away; the work happens after
+  cloud.handleWebhookBody(req.body).catch((err) => console.error('[WHATSAPP] webhook failed:', err.message));
+};
+
+module.exports = {
+  listMessages, approveMessages, editMessage, skipMessages, retryMessages,
+  getStatus, getContacts, saveContacts, sendTest, recentTests,
+  verifyWebhook, receiveWebhook,
+};

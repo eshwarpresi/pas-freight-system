@@ -174,6 +174,15 @@ server.listen(PORT, '0.0.0.0', () => {
     console.log(`⏰ Smart reminders scheduler enabled (mode=${process.env.REMINDERS_MODE || 'dry'})`);
   }
 
+  // ─── WHATSAPP SENDER (NEW) ───
+  // Every 30 seconds, sends the approved customer messages through Meta's WhatsApp Cloud API.
+  // It does nothing unless WHATSAPP_MODE is approval or live, and only inside the sending hours.
+  {
+    const { runSenderSweep } = require('./src/services/whatsappCloud.service');
+    setInterval(() => { runSenderSweep().catch((err) => console.error('[WHATSAPP] sweep failed:', err.message)); }, 30 * 1000);
+    console.log(`💬 WhatsApp sender ready (mode=${process.env.WHATSAPP_MODE || 'off'})`);
+  }
+
   // ─── DAILY REPORT EMAIL SCHEDULER (NEW) ───
   // Checks every minute; when it's 18:30 IST and today's report hasn't
   // already gone out, builds and emails it. No cron dependency needed —
@@ -248,4 +257,4 @@ server.listen(PORT, '0.0.0.0', () => {
 
     console.log('📦 30-day auto-archive sweep enabled (every 6 hours)');
   }
-});
+});

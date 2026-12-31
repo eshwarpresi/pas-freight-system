@@ -66,6 +66,11 @@ app.use((req, res, next) => {
   });
   next();
 });
+// ✅ NEW — Meta's WhatsApp webhook (delivery reports, STOP replies). Public, so it sits before the login.
+// It keeps the raw request body so Meta's signature can be checked when WHATSAPP_APP_SECRET is set.
+app.use('/api/whatsapp/webhook',
+  express.json({ limit: '1mb', verify: (req, res, buf) => { req.rawBody = buf; } }),
+  require('./routes/whatsapp.routes'));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
@@ -277,6 +282,7 @@ app.use('/api/archive', authenticateToken, trackUserActivity, archiveRoutes);
 app.use('/api/notifications', authenticateToken, notificationRoutes);
 app.use('/api/reminders', authenticateToken, trackUserActivity, require('./routes/reminders.routes')); // ✅ NEW — smart reminders
 app.use('/api/rate-request', authenticateToken, require('./routes/rateRequest.routes')); // ✅ NEW — Rate request mail to agents (via the mailer)
+app.use('/api/whatsapp', authenticateToken, trackUserActivity, require('./routes/whatsappAdmin.routes')); // ✅ NEW — WhatsApp page tools (status, team contacts, test message)
 app.use('/api/checklist', authenticateToken, checklistRoutes);
 app.use('/api/delivery-challan', authenticateToken, deliveryChallanRoutes); // ✅ NEW
 
@@ -290,4 +296,4 @@ app.use((err, req, res, next) => {
   res.status(500).json({ status: 'error', message: 'Something went wrong!' });
 });
 
-module.exports = app;
+module.exports = app;
