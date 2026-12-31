@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import AdminWelcomeBanner from '../components/AdminWelcomeBanner'
 import SnowEffect, { snowSwirl, prefersReducedMotion } from '../components/SnowEffect'
+import NewYearGreeting, { NewYearStrip } from '../components/NewYearGreeting'
 import api, { onNetworkStatusChange } from '../lib/api'
 import { useSocket } from '../App'
 import { useToast } from '../components/Toast'
@@ -681,6 +682,7 @@ export default function MainLayout({ user }) {
   return (
     <div className="min-h-screen bg-[var(--bg-secondary)]">
       <SnowEffect enabled={snowOn} />
+      <NewYearGreeting user={user} />
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[80] focus:px-3 focus:py-2 focus:rounded-lg focus:bg-[var(--bg-primary)] focus:text-[var(--text-primary)] focus:shadow-lg">
         Skip to content
       </a>
@@ -876,6 +878,7 @@ export default function MainLayout({ user }) {
         </div>
 
         <main id="main" className="px-4 pt-4 sm:px-6 lg:px-8 lg:pt-6 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-8 w-full">
+          <NewYearStrip />
           {isAdmin && <AdminWelcomeBanner user={user} />}
           <Outlet />
         </main>
@@ -979,4 +982,4 @@ export default function MainLayout({ user }) {
       </nav>
     </div>
   )
-}
+}
