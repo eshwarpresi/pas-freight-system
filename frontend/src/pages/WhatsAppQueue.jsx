@@ -14,6 +14,8 @@ const TABS = [
 ]
 
 const EVENT_LABELS = {
+  ENQUIRY_RECEIVED: 'Enquiry received', QUOTATION_SHARED: 'Quotation shared', SCHEDULED: 'Schedule confirmed',
+  DO_COLLECTED: 'DO collected', GATE_PASS: 'Gate pass issued',
   NOMINATED: 'Nominated', BOOKED: 'Booked', PICKED_UP: 'Picked up', PRE_ALERTS: 'Pre-alert sent',
   BOE_FILED: 'BOE filed', SB_FILED: 'Shipping Bill filed', CUSTOMS_CLEARED: 'Customs cleared',
   LEO_DONE: 'LEO done', HANDED_OVER: 'Handed over', DELIVERED: 'Delivered', INVOICE_SENT: 'Invoice sent',

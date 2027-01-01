@@ -24,21 +24,35 @@ function getMode() {
 // Order matters: if several stages appear at once (a sheet import, say) only the newest is sent.
 // `at` is the date that stage happened, `milestone` is how it reads to the customer, `team` is the team
 // whose phone and email are shown at the bottom, and `meaning` is the plain-English line for the customer.
+// Stage order the Stage dropdown uses; "Quoted" and anything after it means the quotation has gone out.
+const STAGES = ['Enquiry', 'Rates Requested', 'Quoted', 'Nomination', 'Draft', 'Pre-alerts', 'Checklist', 'BOE', 'OOC', 'POD', 'Invoice'];
+const quotedOrLater = (s) => STAGES.indexOf(s.stage) >= STAGES.indexOf('Quoted');
+
 const EVENTS = [
+  { key: 'ENQUIRY_RECEIVED', team: 'FF',       milestone: 'Enquiry received',                   meaning: 'We have received your enquiry and our team is working on your rates.',
+    at: (s) => s.ff.enquiryDate,                 isSet: () => true },
+  { key: 'QUOTATION_SHARED', team: 'FF',       milestone: 'Quotation shared',                   meaning: 'Your quotation has been shared with you. Please confirm to proceed with the shipment.',
+    at: () => null,                              isSet: (s) => quotedOrLater(s) },
   { key: 'NOMINATED',       team: 'FF',       milestone: 'Nomination confirmed',               meaning: 'We have received your nomination and will arrange the booking.',
     at: (s) => s.ff.nominationDate,              isSet: (s) => !!s.ff.nominationDate },
   { key: 'BOOKED',          team: 'FF',       milestone: 'Booking confirmed',                  meaning: 'Your booking is confirmed. We will arrange the cargo pickup.',
     at: (s) => s.ff.bookingDate,                 isSet: (s) => !!s.ff.bookingDate },
   { key: 'PICKED_UP',       team: 'FF',       milestone: 'Cargo picked up',                    meaning: 'Your cargo has been collected from the shipper and is on its way.',
     at: (s) => s.ff.pickupDate,                  isSet: (s) => !!s.ff.pickupDate },
+  { key: 'SCHEDULED',       team: 'FF',       milestone: 'Shipment schedule confirmed',        meaning: 'Your shipment schedule is confirmed. The departure and arrival dates are in the details above.',
+    at: () => null,                              isSet: (s) => !!(s.ff.etd || s.ff.eta) },
   { key: 'PRE_ALERTS',      team: 'FF',       milestone: 'Pre-alert sent',                     meaning: 'Your cargo documents have reached us. Customs filing is the next step.',
     at: (s) => s.ff.preAlertsSentDate,           isSet: (s) => !!s.ff.preAlertsSentDate },
   { key: 'BOE_FILED',       team: 'CHA',      milestone: 'Bill of Entry filed with customs',   meaning: 'Your Bill of Entry is filed with customs. We are now waiting for customs clearance.',
     at: (s) => s.cha.boeDate,                    isSet: (s) => s.isImport && !!s.cha.boeNo },
+  { key: 'DO_COLLECTED',    team: 'CHA',      milestone: 'Delivery Order collected',           meaning: 'We have collected the Delivery Order (DO) for your cargo.',
+    at: (s) => s.cha.doCollectionDate,           isSet: (s) => s.isImport && !!s.cha.doCollectionDate },
   { key: 'SB_FILED',        team: 'CHA',      milestone: 'Shipping Bill filed with customs',   meaning: 'Your Shipping Bill is filed with customs. We are now waiting for the Let Export Order.',
     at: (s) => s.cha.sbDate,                     isSet: (s) => !s.isImport && !!s.cha.sbNo },
   { key: 'CUSTOMS_CLEARED', team: 'CHA',      milestone: 'Customs clearance completed (OOC)',  meaning: 'Customs clearance is complete. We will arrange delivery.',
     at: (s) => s.cha.oocDate,                    isSet: (s) => s.isImport && !!s.cha.oocDate },
+  { key: 'GATE_PASS',       team: 'CHA',      milestone: 'Gate pass issued',                   meaning: 'The gate pass is issued and your cargo is ready to leave the terminal for delivery.',
+    at: (s) => s.cha.gatePassDate,               isSet: (s) => s.isImport && !!s.cha.gatePassDate },
   { key: 'LEO_DONE',        team: 'CHA',      milestone: 'Let Export Order received',          meaning: 'Customs has cleared your export cargo. We will now hand it over for shipping.',
     at: (s) => s.cha.leoDate,                    isSet: (s) => !s.isImport && !!s.cha.leoDate },
   { key: 'HANDED_OVER',     team: 'CHA',      milestone: 'Handed over for export',             meaning: 'Your cargo has been handed over for export and is on its way.',
@@ -110,6 +124,8 @@ function buildVars(event, ctx) {
   if (num(ctx.packages)) details.push(`${num(ctx.packages)} pkts`);
   if (num(ctx.weight)) details.push(`${num(ctx.weight)} kg`);
   if (ctx.location) details.push(clean(ctx.location, '', 40));
+  if (ctx.etd) details.push(`ETD ${dmy(ctx.etd)}`);
+  if (ctx.eta) details.push(`ETA ${dmy(ctx.eta)}`);
 
   const contact = [team.phone, team.email].filter(Boolean).join(' / ');
 
@@ -163,7 +179,7 @@ async function queueWhatsappForShipment(shipmentId, s) {
     const number = normalizeNumber(ff.whatsappNumber);
     if (!number) return;
 
-    const view = { ff, cha: s.cha || {}, accounts: s.accounts || {}, isImport: s.importExport !== 'Export' };
+    const view = { ff, cha: s.cha || {}, accounts: s.accounts || {}, isImport: s.importExport !== 'Export', stage: s.shipmentStage };
     const reached = EVENTS.filter((e) => e.isSet(view)).map((e) => e.key);
     if (!reached.length) return;
 
@@ -173,11 +189,15 @@ async function queueWhatsappForShipment(shipmentId, s) {
     if (!fresh.length) return;
 
     // A stage that happened more than a few days ago is never sent (a late import must not tell a customer
-    // about last month). A stage with no date saved is treated as current.
+    // about last month). A few stages have no date of their own (quotation shared, schedule confirmed): those
+    // count as current only while they are the newest stage reached, so an old shipment that has long moved
+    // on never sends "your quotation has been shared".
     const maxAgeMs = (parseInt(process.env.WHATSAPP_MAX_AGE_DAYS, 10) || 3) * 86400000;
+    const newestReached = reached[reached.length - 1];
     const isRecent = (key) => {
       const at = EVENTS.find((e) => e.key === key).at(view);
-      return !at || Date.now() - new Date(at).getTime() <= maxAgeMs;
+      if (!at) return key === newestReached;
+      return Date.now() - new Date(at).getTime() <= maxAgeMs;
     };
     const eligible = fresh.filter(isRecent);
 
@@ -193,7 +213,7 @@ async function queueWhatsappForShipment(shipmentId, s) {
         refNo: s.refNo, name, mode: s.shipmentType, isImport: view.isImport, contacts,
         from: ff.fromLocation, to: ff.toLocation, awb: ff.mawb || ff.hawb,
         packages: ff.noOfPackages, weight: ff.weight || ff.grossWeight,
-        at: EVENTS.find((e) => e.key === event).at(view), location: ff.portLocation,
+        at: EVENTS.find((e) => e.key === event).at(view), location: ff.portLocation, etd: ff.etd, eta: ff.eta,
       }) : null;
       const row = {
         shipmentId, refNo: s.refNo, event, toNumber: number, customerName: name || null,

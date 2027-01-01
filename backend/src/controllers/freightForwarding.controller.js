@@ -889,6 +889,8 @@ const createShipment = async (req, res) => {
     if (autoEmailEnabled && notificationEmail) {
       resolveSender(shipment.id, req.user ? { name: req.user.name, email: req.user.email } : undefined).then((snd) => sendEnquiryReceivedEmail(shipment, req.user?.email, snd)).catch(() => {});
     }
+    // Customer WhatsApp "Enquiry received" — only when the WhatsApp number and updates switch were filled in at creation.
+    queueWhatsappForShipment(shipment.id, shipment).catch(() => {});
     res.status(201).json({ status: 'success', data: shipment });
   } catch (error) { console.error('Error creating shipment:', error); res.status(500).json({ status: 'error', message: 'Failed to create shipment' }); }
 };
@@ -3244,6 +3246,8 @@ const updateStage = async (req, res) => {
     await prisma.shipment.update({ where: { id: req.params.id }, data });
     await upsertStatusEntry(req.params.id, stage === 'Cancelled' ? 'CANCELLED' : 'STAGE_CHANGE', stage === 'Cancelled' ? `Shipment cancelled${reason ? ' — Reason: ' + reason : ''}` : `Stage: ${stage}`, actorName(req));
     const s = await prisma.shipment.findUnique({ where: { id: req.params.id }, include: { freightForwarding: true, cha: true, accounts: true, statusHistory: { orderBy: { createdAt: 'desc' }, take: 50 } } });
+    // Moving the Stage to "Quoted" tells the customer on WhatsApp that the quotation is with them.
+    if (s && !s.isArchived && stage !== 'Cancelled') queueWhatsappForShipment(req.params.id, s).catch(() => {});
     res.json({ status: 'success', data: s });
   } catch (e) { console.error(e); res.status(500).json({ status: 'error', message: 'Failed' }); }
 };
@@ -4041,4 +4045,4 @@ Object.assign(module.exports, {
   logChanges, // ✅ NEW — used by the Customs and Accounts controllers and the mail-filler route
   snapshotForLog, // ✅ NEW — same
   tracked // ✅ NEW — same
-});
+});
