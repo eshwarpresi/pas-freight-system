@@ -68,7 +68,7 @@ async function sendTemplate(to, vars) {
   }
 }
 
-// ─── Sender: runs every 30 seconds from server.js ───
+// ─── Sender: runs every 5 seconds from server.js ───
 let sweeping = false;
 async function runSenderSweep() {
   const mode = getMode();

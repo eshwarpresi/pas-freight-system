@@ -179,7 +179,7 @@ server.listen(PORT, '0.0.0.0', () => {
   // It does nothing unless WHATSAPP_MODE is approval or live, and only inside the sending hours.
   {
     const { runSenderSweep } = require('./src/services/whatsappCloud.service');
-    setInterval(() => { runSenderSweep().catch((err) => console.error('[WHATSAPP] sweep failed:', err.message)); }, 30 * 1000);
+    setInterval(() => { runSenderSweep().catch((err) => console.error('[WHATSAPP] sweep failed:', err.message)); }, 5 * 1000);
     console.log(`💬 WhatsApp sender ready (mode=${process.env.WHATSAPP_MODE || 'off'})`);
   }
 
