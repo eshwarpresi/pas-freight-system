@@ -9,7 +9,7 @@ import {
   ArrowLeft, Hash, Calendar, Box, User, Anchor, 
   Ship, Sparkles, Loader2, Building2, Globe, AlertCircle,
   FileCheck, ArrowUpDown, Barcode, Weight, Info, Pencil, Eye, Scale, Mail, Truck, MapPin, ClipboardList, FileText, Plus, X,
-  CheckCircle2, Search, Copy, Zap
+  CheckCircle2, Search, Copy, Zap, MessageCircle
 } from 'lucide-react'
 
 const DRAFT_KEY = 'pas_shipment_draft'
@@ -72,7 +72,8 @@ function blankForm() {
     fromLocation: '', toLocation: '', deliveryDate: '',
     transportMode: '',
     chaName: '',
-    terms: '', portLocation: '', cbm: '', commodityName: '', preAlertsSentDate: '', doCollectionDate: '', autoEmailEnabled: false
+    terms: '', portLocation: '', cbm: '', commodityName: '', preAlertsSentDate: '', doCollectionDate: '', autoEmailEnabled: false,
+    whatsappNumber: '', autoWhatsappEnabled: false
   }
 }
 
@@ -85,6 +86,7 @@ function keepForNext(d) {
     terms: d.terms, portLocation: d.portLocation, commodityName: d.commodityName, containerType: d.containerType,
     packageType: d.packageType, vehicleType: d.vehicleType, transportMode: d.transportMode, chaName: d.chaName,
     notificationEmail: d.notificationEmail, autoEmailEnabled: d.autoEmailEnabled,
+    whatsappNumber: d.whatsappNumber, autoWhatsappEnabled: d.autoWhatsappEnabled,
   }
 }
 
@@ -717,6 +719,11 @@ export default function CreateShipment() {
       if (!formData.customerName.trim()) newErrors.customerName = 'Customer name is required'
     } else {
       if (!isCHA && !isEditMode && !formData.refNo.trim()) newErrors.refNo = 'Reference number is required'
+    }
+    // WhatsApp updates need a real number: 10 digits for India, or with the country code.
+    if (!isEditMode && formData.autoWhatsappEnabled) {
+      const digits = String(formData.whatsappNumber || '').replace(/\D/g, '')
+      if (digits.length < 10 || digits.length > 15) newErrors.whatsappNumber = 'Enter a valid WhatsApp number, 10 digits for India'
     }
     setErrors(newErrors)
     if (Object.keys(newErrors).length > 0) {
@@ -1421,6 +1428,22 @@ export default function CreateShipment() {
           <span className="block text-xs text-[var(--text-muted)]">They get a message when the enquiry is received, freight is confirmed and the invoice is ready.</span>
         </span>
       </label>
+      {/* WhatsApp updates: switched on here, the customer gets "Enquiry received" straight away and a message at every stage after it. */}
+      {!isEditMode && (
+        <>
+          <Field label="Customer WhatsApp number" htmlFor="whatsappNumber" optional error={errors.whatsappNumber} hint="10 digits for India, or with the country code" className="mt-5">
+            <Input icon={MessageCircle} type="tel" inputMode="tel" name="whatsappNumber" value={formData.whatsappNumber} onChange={handleChange} placeholder="98450 12345" error={errors.whatsappNumber} />
+          </Field>
+          <label className="flex items-center gap-3 mt-3 cursor-pointer select-none rounded-2xl bg-[var(--bg-secondary)] px-4 py-3.5">
+            <input type="checkbox" className="peer sr-only" checked={!!formData.autoWhatsappEnabled} onChange={(e) => setFormData(prev => ({ ...prev, autoWhatsappEnabled: e.target.checked }))} />
+            <span className="relative w-11 h-6 flex-shrink-0 rounded-full bg-gray-300 dark:bg-gray-600 transition-colors peer-checked:bg-emerald-500 peer-focus-visible:ring-4 peer-focus-visible:ring-emerald-500/30 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-5 after:h-5 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-5" />
+            <span className="min-w-0">
+              <span className="block text-sm font-bold text-[var(--text-primary)]">Send WhatsApp updates to this customer</span>
+              <span className="block text-xs text-[var(--text-muted)]">They get a WhatsApp when the enquiry is received, and again at every stage until the invoice.</span>
+            </span>
+          </label>
+        </>
+      )}
     </Card>
   )
 
@@ -1659,4 +1682,4 @@ export default function CreateShipment() {
       )}
     </div>
   )
-}
+}
